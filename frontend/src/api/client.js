@@ -1,3 +1,6 @@
+import { staticApi } from './staticStore';
+
+const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
 const RAW_API_ORIGIN = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const API_BASE = RAW_API_ORIGIN ? `${RAW_API_ORIGIN}/api` : '/api';
 
@@ -23,7 +26,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-export const api = {
+const serverApi = {
   getDashboard() {
     return request('/dashboard/');
   },
@@ -124,3 +127,5 @@ export const api = {
     });
   },
 };
+
+export const api = IS_STATIC_MODE ? staticApi : serverApi;

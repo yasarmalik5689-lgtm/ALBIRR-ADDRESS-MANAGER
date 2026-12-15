@@ -1,45 +1,18 @@
-# Free Hosting Guide (GitHub + PythonAnywhere + Vercel)
+# Deployment Guide — GitHub Pages (Static Only)
 
-## 1. Backend on PythonAnywhere (Free Tier · Persistent SQLite)
-1. Create a free account at [pythonanywhere.com](https://www.pythonanywhere.com) and open a **Bash** console.
-2. Clone your GitHub repository:
-   ```bash
-   git clone https://github.com/yasarmalik5689-lgtm/ALBIRR-ADDRESS-MANAGER.git
-   cd ALBIRR-ADDRESS-MANAGER/backend
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   python manage.py migrate
-   python manage.py seed_albirr
-   python manage.py collectstatic --noinput
-   ```
-3. In the **Web** tab on PythonAnywhere:
-   - Click **Add a new web app** → **Manual configuration** → **Python 3.12** (or latest available).
-   - Set **Source code**: `/home/<your-username>/ALBIRR-ADDRESS-MANAGER/backend`
-   - Set **Virtualenv**: `/home/<your-username>/ALBIRR-ADDRESS-MANAGER/backend/.venv`
-   - Edit the **WSGI configuration file** to point to `config.wsgi`:
-     ```python
-     import os
-     import sys
+This repository includes a GitHub Actions workflow at `.github/workflows/deploy-pages.yml` that builds and deploys **Albirr Address Manager** directly to **GitHub Pages** with zero backend server required.
 
-     path = '/home/<your-username>/ALBIRR-ADDRESS-MANAGER/backend'
-     if path not in sys.path:
-         sys.path.insert(0, path)
+## Live URL
+Once enabled, your app will be live at:
+**`https://yasarmalik5689-lgtm.github.io/ALBIRR-ADDRESS-MANAGER/`**
 
-     os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'
-     os.environ['DJANGO_ALLOWED_HOSTS'] = '<your-username>.pythonanywhere.com'
-     os.environ['CORS_ALLOWED_ORIGINS'] = 'https://<your-vercel-app>.vercel.app'
-     os.environ['DJANGO_DEBUG'] = 'False'
+## One-Time Setup in GitHub
+1. Open your repository on GitHub: `https://github.com/yasarmalik5689-lgtm/ALBIRR-ADDRESS-MANAGER`
+2. Go to **Settings** → **Pages** (left sidebar).
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. Go to the **Actions** tab and verify the **"Deploy Albirr Address Manager to GitHub Pages"** workflow finishes with a green checkmark (if needed, click **Re-run all jobs**).
 
-     from django.core.wsgi import get_wsgi_application
-     application = get_wsgi_application()
-     ```
-   - Click **Reload** on the Web tab.
-
-## 2. Frontend on Vercel (Free Tier · Auto-deploys from GitHub)
-1. Sign in to [vercel.com](https://vercel.com) with GitHub and click **Add New Project** → select `ALBIRR-ADDRESS-MANAGER`.
-2. Set **Root Directory** to `frontend`.
-3. Add Environment Variable:
-   - `VITE_API_URL` = `https://<your-username>.pythonanywhere.com`
-4. Click **Deploy**.
-5. Copy your live `https://<your-vercel-app>.vercel.app` URL into `CORS_ALLOWED_ORIGINS` in PythonAnywhere's WSGI file and click **Reload**.
+## How Static Mode Works on GitHub Pages
+- All **497 Albirr school records** (`406` active, `85` inactive, `6` test) are bundled inside the frontend build (`frontend/src/data/schoolsSeed.json`).
+- Selections, manual typed addresses, inline edits, and Excel/CSV imports are stored in your browser's `localStorage` and can be exported anytime via **ExcelJS**.
+- Running locally via `.\start_app.ps1` continues to use the Python Django + SQLite backend automatically.
