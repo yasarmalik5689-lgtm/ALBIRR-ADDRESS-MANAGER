@@ -1,0 +1,113 @@
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from .models import DispatchSelection, School
+from .services.normalization import clean_text, extract_pin_code, normalize_district_and_region
+
+
+class NormalizationTests(TestCase):
+    def test_extract_pin_and_clean_text(self):
+        raw = r'MURSHIDUL ANAM\r\nKARIVALLUR (PO)\r\nKANNUR-670 521'
+        cleaned = clean_text(raw)
+        self.assertEqual(cleaned, 'MURSHIDUL ANAM\nKARIVALLUR (PO)\nKANNUR-670 521')
+        self.assertEqual(extract_pin_code(cleaned), '670521')
+
+    def test_mahe_district_override(self):
+        district, region = normalize_district_and_region('Andaman and Nicobar Islands', 'ABIPS26-PY0323')
+        self.assertEqual(district, 'MAHE')
+        self.assertEqual(region, 'Puducherry')
+
+
+class ApiEndpointsTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.s1 = School.objects.create(
+            affiliation_no='ABIPS23-130278',
+            name='Murshidul Anam Albirr School, Karivallur',
+            excel_name='MURSHIDUL ANAM ALBIRR SCHOOL KARIVALLUR',
+            affiliation_type='Pre-Primary',
+            district='KANNUR',
+            state_region='Kerala',
+            address='MURSHIDUL ANAM ALBIRR SCHOOL\nKARIVALLUR (PO)\nKANNUR-670521',
+            pin_code='670521',
+            phone_primary='9495235739',
+            phone_secondary='9747404129',
+            status=School.STATUS_ACTIVE,
+        )
+        self.s2 = School.objects.create(
+            affiliation_no='APS26-10-124',
+            name='Swafwathul Quran Albirr Primary School, Tanur',
+            affiliation_type='Primary',
+            district='MALAPPURAM',
+            state_region='Kerala',
+            address='',
+            status=School.STATUS_ACTIVE,
+        )
+        self.s3 = School.objects.create(
+            affiliation_no='ABIPS18-100110',
+            name='Inactive School',
+            district='MALAPPURAM',
+            state_region='Kerala',
+            status=School.STATUS_INACTIVE,
+        )
+
+    def test_dashboard_summary(self):
+        res = self.client.get('/api/dashboard/')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['totals']['active_schools'], 2)
+        self.assertEqual(data['totals']['inactive_schools'], 1)
+        self.assertEqual(data['totals']['incomplete_addresses'], 1)
+
+    def test_school_search_and_filters(self):
+        res = self.client.get('/api/schools/', {'q': 'Karivallur'})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.json()), 1)
+        self.assertEqual(res.json()[0]['affiliation_no'], 'ABIPS23-130278')
+
+        res_inc = self.client.get('/api/schools/', {'address_status': 'incomplete'})
+        self.assertEqual(len(res_inc.json()), 1)
+        self.assertEqual(res_inc.json()[0]['id'], self.s2.id)
+
+    def test_selection_bulk_add_override_and_save_to_master(self):
+        res = self.client.post('/api/selections/', {'school_ids': [self.s1.id, self.s2.id]}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()['count'], 2)
+
+        sel2 = DispatchSelection.objects.get(school=self.s2)
+        patch_res = self.client.patch(
+            f'/api/selections/{sel2.id}/',
+            {
+                'custom_address': 'NEAR PUTHIYAPALLI\nTANUR PO\nMALAPPURAM - 676302',
+                'custom_phone_primary': '9946070127',
+                'save_to_master': True,
+            },
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.s2.refresh_from_db()
+        self.assertEqual(self.s2.pin_code, '676302')
+        self.assertEqual(self.s2.phone_primary, '9946070127')
+
+        del_res = self.client.delete('/api/selections/')
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(del_res.json()['count'], 0)
+
+    def test_manual_address_entry(self):
+        res = self.client.post(
+            '/api/selections/manual/',
+            {
+                'custom_name': 'Al-Falah Book Depot',
+                'custom_address': 'Mavoor Road\nCalicut - 673004',
+                'custom_district': 'KOZHIKODE',
+                'custom_state_region': 'Kerala',
+                'custom_phone_primary': '9847001122',
+                'notes': 'Urgent sample',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, 201)
+        data = res.json()
+        self.assertTrue(data['is_manual'])
+        self.assertEqual(data['effective_pin_code'], '673004')
+        self.assertEqual(data['effective_affiliation_no'], 'MANUAL')
