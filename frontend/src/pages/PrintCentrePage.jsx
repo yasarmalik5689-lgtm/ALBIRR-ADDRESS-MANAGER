@@ -410,7 +410,7 @@ export default function PrintCentrePage({
                       <div className="mt-2.5 space-y-0.5">
                         {showSalutation && (
                           <p className="text-[11px] font-medium text-slate-800">
-                            The Principal / Head,
+                            {/* The Principal / Head, */}
                           </p>
                         )}
                         <h3 className="text-sm font-bold leading-snug text-slate-950">
@@ -515,7 +515,7 @@ export default function PrintCentrePage({
                       <div className="mt-1.5 pl-2">
                         {showSalutation && (
                           <p className="text-[11px] font-medium text-slate-700">
-                            The Principal / Head,
+                            {/* The Principal / Head, */}
                           </p>
                         )}
                         <h3 className="text-sm font-bold leading-snug text-slate-950">
