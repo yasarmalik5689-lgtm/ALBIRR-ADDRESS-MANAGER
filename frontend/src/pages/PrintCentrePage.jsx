@@ -14,7 +14,7 @@ import {
 import { exportSelectedToExcel } from '../utils/excelExport';
 
 const DEFAULT_SENDER = {
-  name: 'ALBIRR SCHOOLS HEAD OFFICE',
+  name: 'ALBIRR SCHOOLS',
   address: 'Calicut, Kerala',
   pin: '',
   phone: '',
@@ -113,7 +113,7 @@ export default function PrintCentrePage({
   const [stackedDensity, setStackedDensity] = useState('8'); // '8' | '10'
   const [showSender, setShowSender] = useState(true);
   const [showMetaBadge, setShowMetaBadge] = useState(true);
-  const [showSalutation, setShowSalutation] = useState(true);
+  const [showSalutation, setShowSalutation] = useState(false);
   const [showCustomizer, setShowCustomizer] = useState(true);
   const [dispatchTitle, setDispatchTitle] = useState('Albirr Schools Courier Dispatch');
 
@@ -697,7 +697,7 @@ export default function PrintCentrePage({
                 <input
                   value={sender.name}
                   onChange={(e) => setSender({ ...sender, name: e.target.value })}
-                  placeholder="ALBIRR SCHOOLS HEAD OFFICE"
+                  placeholder="ALBIRR SCHOOLS"
                   className="w-full rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 text-xs focus:border-sky-600 focus:outline-none"
                 />
               </div>
@@ -882,7 +882,7 @@ export default function PrintCentrePage({
                             fontSize: `${styleCfg.senderSize + 1}px`,
                           }}
                         >
-                          {sender.name || 'ALBIRR SCHOOLS HEAD OFFICE'}
+                          {sender.name || 'ALBIRR SCHOOLS'}
                         </p>
                         <p
                           className="whitespace-pre-line leading-relaxed"
@@ -1083,7 +1083,7 @@ export default function PrintCentrePage({
                           fontSize: `${styleCfg.senderSize}px`,
                         }}
                       >
-                        {sender.name || 'ALBIRR SCHOOLS HEAD OFFICE'}
+                        {sender.name || 'ALBIRR SCHOOLS'}
                       </p>
                       <p
                         className="whitespace-pre-line leading-tight"
