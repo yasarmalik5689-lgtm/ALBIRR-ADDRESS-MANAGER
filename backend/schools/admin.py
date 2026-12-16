@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import DispatchSelection, School
+from .models import CourierShipment, DispatchSelection, School
 
 
 @admin.register(School)
@@ -14,3 +14,10 @@ class SchoolAdmin(admin.ModelAdmin):
 class DispatchSelectionAdmin(admin.ModelAdmin):
     list_display = ('school', 'sort_order', 'added_at')
     ordering = ('sort_order', 'added_at')
+
+
+@admin.register(CourierShipment)
+class CourierShipmentAdmin(admin.ModelAdmin):
+    list_display = ('recipient_name', 'courier_partner', 'tracking_number', 'dispatch_status', 'sent_date')
+    list_filter = ('dispatch_status', 'courier_partner')
+    search_fields = ('recipient_name', 'tracking_number', 'affiliation_no', 'district')

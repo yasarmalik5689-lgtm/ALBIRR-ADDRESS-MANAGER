@@ -7,10 +7,12 @@ import {
   PenLine,
   Printer,
   Search,
+  Truck,
 } from 'lucide-react';
 import { api } from './api/client';
 import ManualAddressModal from './components/ManualAddressModal';
 import SchoolModal from './components/SchoolModal';
+import CourierPortalPage from './pages/CourierPortalPage';
 import DashboardPage from './pages/DashboardPage';
 import DataManagementPage from './pages/DataManagementPage';
 import DirectoryPage from './pages/DirectoryPage';
@@ -22,6 +24,7 @@ const TABS = [
   { id: 'directory', label: 'School Directory', icon: Search },
   { id: 'selected', label: 'Selected Schools', icon: CheckSquare },
   { id: 'print', label: 'Print Centre', icon: Printer },
+  { id: 'portal', label: 'Courier Portal', icon: Truck },
   { id: 'data', label: 'Data Management', icon: Database },
 ];
 
@@ -133,6 +136,10 @@ export default function App() {
   const handleAddManualAddress = async (payload) => {
     await api.addManualSelection(payload);
     await loadCoreData();
+  };
+
+  const handleLogBatchToPortal = async (payload) => {
+    return api.logBatchShipments(payload);
   };
 
   return (
@@ -252,6 +259,15 @@ export default function App() {
             onOpenManualModal={() => setManualModalOpen(true)}
             onGoToDirectory={() => setActiveTab('directory')}
             onGoToSelected={() => setActiveTab('selected')}
+            onLogBatchToPortal={handleLogBatchToPortal}
+            onGoToPortal={() => setActiveTab('portal')}
+          />
+        )}
+
+        {activeTab === 'portal' && (
+          <CourierPortalPage
+            selections={selections}
+            onLogBatchToPortal={handleLogBatchToPortal}
           />
         )}
 

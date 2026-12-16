@@ -89,3 +89,52 @@ class DispatchSelection(models.Model):
     def __str__(self) -> str:
         label = self.custom_name or (self.school.name if self.school else 'Manual Address')
         return f"Dispatch: {label}"
+
+
+class CourierShipment(models.Model):
+    """Courier dispatch log entry tracking sent parcels and consignment numbers."""
+
+    STATUS_PACKED = 'Packed'
+    STATUS_DISPATCHED = 'Dispatched'
+    STATUS_IN_TRANSIT = 'In Transit'
+    STATUS_DELIVERED = 'Delivered'
+    STATUS_RETURNED = 'Returned'
+    STATUS_CHOICES = [
+        (STATUS_PACKED, 'Packed'),
+        (STATUS_DISPATCHED, 'Dispatched'),
+        (STATUS_IN_TRANSIT, 'In Transit'),
+        (STATUS_DELIVERED, 'Delivered'),
+        (STATUS_RETURNED, 'Returned'),
+    ]
+
+    school = models.ForeignKey(
+        School,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='shipments',
+    )
+    recipient_name = models.CharField(max_length=255, db_index=True)
+    affiliation_no = models.CharField(max_length=64, blank=True, default='')
+    district = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    state_region = models.CharField(max_length=100, blank=True, default='')
+    phone = models.CharField(max_length=64, blank=True, default='')
+    courier_partner = models.CharField(max_length=100, blank=True, default='India Post')
+    tracking_number = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    dispatch_status = models.CharField(
+        max_length=30,
+        choices=STATUS_CHOICES,
+        default=STATUS_DISPATCHED,
+        db_index=True,
+    )
+    sent_date = models.DateField(null=True, blank=True)
+    package_contents = models.CharField(max_length=255, blank=True, default='')
+    notes = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-sent_date', '-created_at']
+
+    def __str__(self) -> str:
+        return f"{self.recipient_name} ({self.tracking_number or self.dispatch_status})"

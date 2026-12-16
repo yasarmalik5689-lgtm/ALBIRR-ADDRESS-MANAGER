@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.db.models import Count, Max, Q
 from django.db.models.functions import Length
 from rest_framework import status, viewsets
@@ -6,8 +8,12 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import DispatchSelection, School
-from .serializers import DispatchSelectionSerializer, SchoolSerializer
+from .models import CourierShipment, DispatchSelection, School
+from .serializers import (
+    CourierShipmentSerializer,
+    DispatchSelectionSerializer,
+    SchoolSerializer,
+)
 from .services.importer import parse_uploaded_table, upsert_school_rows
 from .services.normalization import extract_pin_code, normalize_district_and_region
 
@@ -356,3 +362,77 @@ class ExcelImportView(APIView):
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as exc:
             return Response({'detail': f'Import failed: {exc}'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CourierShipmentViewSet(viewsets.ModelViewSet):
+    """Courier Portal CRUD and batch dispatch logging."""
+
+    serializer_class = CourierShipmentSerializer
+    queryset = CourierShipment.objects.all()
+
+    def get_queryset(self):
+        qs = CourierShipment.objects.all()
+        q = (self.request.query_params.get('q') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(recipient_name__icontains=q)
+                | Q(tracking_number__icontains=q)
+                | Q(affiliation_no__icontains=q)
+                | Q(district__icontains=q)
+                | Q(courier_partner__icontains=q)
+                | Q(package_contents__icontains=q)
+            )
+        dispatch_status = (self.request.query_params.get('dispatch_status') or '').strip()
+        if dispatch_status and dispatch_status.lower() != 'all':
+            qs = qs.filter(dispatch_status__iexact=dispatch_status)
+        partner = (self.request.query_params.get('courier_partner') or '').strip()
+        if partner and partner.lower() != 'all':
+            qs = qs.filter(courier_partner__iexact=partner)
+        return qs
+
+    @action(detail=False, methods=['post'], url_path='log-batch')
+    def log_batch(self, request):
+        selections = list(DispatchSelection.objects.select_related('school').all())
+        if not selections:
+            return Response(
+                {'detail': 'No selected addresses to log.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        courier_partner = (request.data.get('courier_partner') or 'India Post').strip()
+        dispatch_status = (request.data.get('dispatch_status') or CourierShipment.STATUS_DISPATCHED).strip()
+        sent_date = request.data.get('sent_date') or date.today().isoformat()
+        package_contents = (request.data.get('package_contents') or '').strip()
+        tracking_prefix = (request.data.get('tracking_number') or '').strip()
+
+        created_items = []
+        for idx, sel in enumerate(selections, start=1):
+            name = sel.custom_name.strip() or (sel.school.name if sel.school else 'Recipient')
+            aff_no = 'MANUAL' if (sel.is_manual or not sel.school) else sel.school.affiliation_no
+            district = sel.custom_district.strip() or (sel.school.district if sel.school else '')
+            state_region = sel.custom_state_region.strip() or (sel.school.state_region if sel.school else '')
+            phones = ' / '.join(
+                p for p in [
+                    sel.custom_phone_primary.strip() or (sel.school.phone_primary if sel.school else ''),
+                    sel.custom_phone_secondary.strip() or (sel.school.phone_secondary if sel.school else ''),
+                ] if p
+            )
+            created_items.append(
+                CourierShipment(
+                    school=sel.school,
+                    recipient_name=name[:255],
+                    affiliation_no=aff_no[:64],
+                    district=district[:100],
+                    state_region=state_region[:100],
+                    phone=phones[:64],
+                    courier_partner=courier_partner[:100],
+                    tracking_number=tracking_prefix[:100] if len(selections) == 1 else '',
+                    dispatch_status=dispatch_status[:30],
+                    sent_date=sent_date,
+                    package_contents=package_contents[:255],
+                    notes=sel.notes[:255],
+                )
+            )
+
+        CourierShipment.objects.bulk_create(created_items)
+        return Response({'created': len(created_items)}, status=status.HTTP_201_CREATED)

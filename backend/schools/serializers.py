@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import DispatchSelection, School
+from .models import CourierShipment, DispatchSelection, School
 
 
 class SchoolSerializer(serializers.ModelSerializer):
@@ -111,3 +111,25 @@ class DispatchSelectionSerializer(serializers.ModelSerializer):
         if obj.is_manual or not obj.school:
             return 'Manual Entry'
         return obj.school.affiliation_type
+
+
+class CourierShipmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CourierShipment
+        fields = [
+            'id',
+            'school',
+            'recipient_name',
+            'affiliation_no',
+            'district',
+            'state_region',
+            'phone',
+            'courier_partner',
+            'tracking_number',
+            'dispatch_status',
+            'sent_date',
+            'package_contents',
+            'notes',
+            'created_at',
+            'updated_at',
+        ]

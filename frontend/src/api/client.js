@@ -126,6 +126,44 @@ const serverApi = {
       body: formData,
     });
   },
+
+  getShipments(params = {}) {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        qs.set(key, String(value));
+      }
+    });
+    const query = qs.toString();
+    return request(`/shipments/${query ? `?${query}` : ''}`);
+  },
+
+  createShipment(payload) {
+    return request('/shipments/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateShipment(id, payload) {
+    return request(`/shipments/${id}/`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteShipment(id) {
+    return request(`/shipments/${id}/`, {
+      method: 'DELETE',
+    });
+  },
+
+  logBatchShipments(payload) {
+    return request('/shipments/log-batch/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 export const api = IS_STATIC_MODE ? staticApi : serverApi;

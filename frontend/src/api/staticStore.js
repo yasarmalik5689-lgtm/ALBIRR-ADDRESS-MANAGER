@@ -3,6 +3,7 @@ import seedSchools from '../data/schoolsSeed.json';
 
 const SCHOOLS_KEY = 'albirr_static_schools_v1';
 const SELECTIONS_KEY = 'albirr_static_selections_v1';
+const SHIPMENTS_KEY = 'albirr_static_shipments_v1';
 
 function extractPinCode(address = '') {
   const match = String(address).match(/(?<!\d)([1-8]\d{2})\s?(\d{3})(?!\d)/);
@@ -52,6 +53,27 @@ function loadRawSelections() {
 function saveRawSelections(selections) {
   try {
     localStorage.setItem(SELECTIONS_KEY, JSON.stringify(selections));
+  } catch {
+    // ignore
+  }
+}
+
+function loadShipments() {
+  try {
+    const raw = localStorage.getItem(SHIPMENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveShipments(shipments) {
+  try {
+    localStorage.setItem(SHIPMENTS_KEY, JSON.stringify(shipments));
   } catch {
     // ignore
   }
@@ -610,5 +632,126 @@ export const staticApi = {
       preview,
       dry_run: dryRun,
     };
+  },
+
+  async getShipments(params = {}) {
+    const shipments = loadShipments();
+    const q = String(params.q || '').trim().toLowerCase();
+    const statusFilter = String(params.dispatch_status || '').trim().toLowerCase();
+    const partnerFilter = String(params.courier_partner || '').trim().toLowerCase();
+
+    return shipments
+      .filter((item) => {
+        if (
+          statusFilter &&
+          statusFilter !== 'all' &&
+          (item.dispatch_status || '').toLowerCase() !== statusFilter
+        ) {
+          return false;
+        }
+        if (
+          partnerFilter &&
+          partnerFilter !== 'all' &&
+          (item.courier_partner || '').toLowerCase() !== partnerFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = [
+            item.recipient_name,
+            item.tracking_number,
+            item.affiliation_no,
+            item.district,
+            item.courier_partner,
+            item.package_contents,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.sent_date || '').localeCompare(a.sent_date || '') || b.id - a.id);
+  },
+
+  async createShipment(payload) {
+    const shipments = loadShipments();
+    const nextId = shipments.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+    const now = new Date().toISOString();
+    const entry = {
+      id: nextId,
+      school: payload.school || null,
+      recipient_name: payload.recipient_name || '',
+      affiliation_no: payload.affiliation_no || '',
+      district: payload.district || '',
+      state_region: payload.state_region || '',
+      phone: payload.phone || '',
+      courier_partner: payload.courier_partner || 'India Post',
+      tracking_number: payload.tracking_number || '',
+      dispatch_status: payload.dispatch_status || 'Dispatched',
+      sent_date: payload.sent_date || now.slice(0, 10),
+      package_contents: payload.package_contents || '',
+      notes: payload.notes || '',
+      created_at: now,
+      updated_at: now,
+    };
+    shipments.unshift(entry);
+    saveShipments(shipments);
+    return entry;
+  },
+
+  async updateShipment(id, payload) {
+    const shipments = loadShipments();
+    const idx = shipments.findIndex((s) => s.id === id);
+    if (idx === -1) throw new Error('Shipment not found');
+    shipments[idx] = {
+      ...shipments[idx],
+      ...payload,
+      updated_at: new Date().toISOString(),
+    };
+    saveShipments(shipments);
+    return shipments[idx];
+  },
+
+  async deleteShipment(id) {
+    const filtered = loadShipments().filter((s) => s.id !== id);
+    saveShipments(filtered);
+    return null;
+  },
+
+  async logBatchShipments(payload) {
+    const schools = loadSchools();
+    const selections = hydrateSelections(loadRawSelections(), schools);
+    if (!selections.length) {
+      throw new Error('No selected addresses to log.');
+    }
+    const shipments = loadShipments();
+    let nextId = shipments.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+    const now = new Date().toISOString();
+    const sentDate = payload.sent_date || now.slice(0, 10);
+
+    const created = selections.map((sel) => ({
+      id: nextId++,
+      school: sel.school ? sel.school.id : null,
+      recipient_name: sel.effective_name || 'Recipient',
+      affiliation_no: sel.effective_affiliation_no || '',
+      district: sel.effective_district || '',
+      state_region: sel.effective_state_region || '',
+      phone: [sel.effective_phone_primary, sel.effective_phone_secondary]
+        .filter(Boolean)
+        .join(' / '),
+      courier_partner: payload.courier_partner || 'India Post',
+      tracking_number:
+        selections.length === 1 ? (payload.tracking_number || '').trim() : '',
+      dispatch_status: payload.dispatch_status || 'Dispatched',
+      sent_date: sentDate,
+      package_contents: payload.package_contents || '',
+      notes: sel.notes || '',
+      created_at: now,
+      updated_at: now,
+    }));
+
+    saveShipments([...created, ...shipments]);
+    return { created: created.length };
   },
 };

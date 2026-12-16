@@ -111,3 +111,31 @@ class ApiEndpointsTests(TestCase):
         self.assertTrue(data['is_manual'])
         self.assertEqual(data['effective_pin_code'], '673004')
         self.assertEqual(data['effective_affiliation_no'], 'MANUAL')
+
+    def test_courier_shipment_logging_and_tracking(self):
+        self.client.post('/api/selections/', {'school_ids': [self.s1.id]}, format='json')
+        res = self.client.post(
+            '/api/shipments/log-batch/',
+            {
+                'courier_partner': 'DTDC',
+                'dispatch_status': 'Dispatched',
+                'package_contents': 'Diary 2027 Bundle',
+                'tracking_number': 'D99887766',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.json()['created'], 1)
+
+        list_res = self.client.get('/api/shipments/', {'q': 'D99887766'})
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(len(list_res.json()), 1)
+        sid = list_res.json()[0]['id']
+
+        patch_res = self.client.patch(
+            f'/api/shipments/{sid}/',
+            {'dispatch_status': 'Delivered'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(patch_res.json()['dispatch_status'], 'Delivered')

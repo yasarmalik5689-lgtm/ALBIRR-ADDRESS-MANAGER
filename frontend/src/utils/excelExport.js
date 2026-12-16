@@ -165,3 +165,48 @@ export async function downloadImportTemplate() {
   const buffer = await workbook.xlsx.writeBuffer();
   triggerDownload(buffer, 'Albirr_Import_Template.xlsx');
 }
+
+export async function exportShipmentsToExcel(shipments) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Albirr Address Manager';
+  const sheet = workbook.addWorksheet('Courier Dispatch Log');
+
+  sheet.columns = [
+    { header: 'Sl. No.', key: 'sl_no', width: 8 },
+    { header: 'Sent Date', key: 'sent_date', width: 14 },
+    { header: 'Recipient / School', key: 'recipient_name', width: 38 },
+    { header: 'Affiliation No', key: 'affiliation_no', width: 18 },
+    { header: 'District', key: 'district', width: 18 },
+    { header: 'Courier Partner', key: 'courier_partner', width: 18 },
+    { header: 'Tracking Number', key: 'tracking_number', width: 22 },
+    { header: 'Status', key: 'dispatch_status', width: 14 },
+    { header: 'Contents', key: 'package_contents', width: 24 },
+    { header: 'Phone', key: 'phone', width: 22 },
+    { header: 'Notes', key: 'notes', width: 24 },
+  ];
+
+  styleHeaderRow(sheet.getRow(1));
+
+  shipments.forEach((s, idx) => {
+    const row = sheet.addRow({
+      sl_no: idx + 1,
+      sent_date: s.sent_date || '',
+      recipient_name: s.recipient_name,
+      affiliation_no: s.affiliation_no,
+      district: s.district,
+      courier_partner: s.courier_partner,
+      tracking_number: s.tracking_number,
+      dispatch_status: s.dispatch_status,
+      package_contents: s.package_contents,
+      phone: s.phone,
+      notes: s.notes,
+    });
+    row.eachCell((cell) => {
+      cell.alignment = { vertical: 'top', wrapText: true };
+    });
+  });
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  triggerDownload(buffer, `Albirr_Courier_Log_${dateStr}.xlsx`);
+}

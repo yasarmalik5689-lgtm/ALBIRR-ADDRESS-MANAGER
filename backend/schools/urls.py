@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    CourierShipmentViewSet,
     ExcelImportView,
     ManualSelectionCreateView,
     SchoolViewSet,
@@ -12,6 +13,7 @@ from .views import (
 
 router = DefaultRouter()
 router.register(r'schools', SchoolViewSet, basename='school')
+router.register(r'shipments', CourierShipmentViewSet, basename='shipment')
 
 urlpatterns = [
     path('dashboard/', dashboard_summary, name='dashboard-summary'),
