@@ -10,7 +10,7 @@ import {
 import { exportSelectedToExcel } from '../utils/excelExport';
 
 const DEFAULT_SENDER = {
-  name: 'ALBIRR SCHOOLS HEAD OFFICE',
+  name: 'ALBIRR SCHOOLS',
   address: 'Calicut, Kerala',
   pin: '',
   phone: '',
@@ -270,7 +270,7 @@ export default function PrintCentrePage({
                       onChange={(e) => setShowSalutation(e.target.checked)}
                       className="h-4 w-4 rounded border-sky-300 text-blue-900"
                     />
-                    Include &ldquo;The Principal / Head,&rdquo; in TO block
+                    Include &ldquo;,&rdquo; in TO block
                   </label>
                   <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                     <input
