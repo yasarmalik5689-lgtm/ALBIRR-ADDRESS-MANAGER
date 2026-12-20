@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Truck,
 } from 'lucide-react';
+import LogBatchModal from '../components/LogBatchModal';
 import { exportSelectedToExcel } from '../utils/excelExport';
 
 const DEFAULT_SENDER = {
@@ -79,17 +80,6 @@ const BG_SWATCHES = [
   { label: 'Pure White', value: '#ffffff' },
 ];
 
-const COURIER_PARTNERS = [
-  'India Post / Speed Post',
-  'DTDC',
-  'Professional Courier',
-  'Blue Dart',
-  'Delhivery',
-  'KSRTC Parcel',
-  'Hand Delivery',
-  'Other',
-];
-
 function loadJson(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -126,11 +116,6 @@ export default function PrintCentrePage({
 
   // Quick Log Dispatch modal state
   const [logOpen, setLogOpen] = useState(false);
-  const [logPartner, setLogPartner] = useState('India Post / Speed Post');
-  const [logContents, setLogContents] = useState('');
-  const [logTracking, setLogTracking] = useState('');
-  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [logBusy, setLogBusy] = useState(false);
   const [logSuccess, setLogSuccess] = useState('');
 
   useEffect(() => {
@@ -177,24 +162,12 @@ export default function PrintCentrePage({
     }
   };
 
-  const handleLogDispatch = async (e) => {
-    e.preventDefault();
-    setLogBusy(true);
+  const handleLogDispatch = async (payload) => {
     setLogSuccess('');
-    try {
-      const res = await onLogBatchToPortal({
-        courier_partner: logPartner,
-        package_contents: logContents,
-        tracking_number: logTracking,
-        sent_date: logDate,
-        dispatch_status: 'Dispatched',
-      });
-      setLogSuccess(`Logged ${res.created} parcel(s) into Courier Portal.`);
-      setLogOpen(false);
-      setLogTracking('');
-    } finally {
-      setLogBusy(false);
-    }
+    const res = await onLogBatchToPortal(payload);
+    setLogSuccess(
+      `Logged ${res.created} parcel(s) as ${payload.dispatch_status} into Courier Portal.`
+    );
   };
 
   if (!selections.length) {
@@ -741,96 +714,12 @@ export default function PrintCentrePage({
       </div>
 
       {/* Log Dispatch Quick Modal */}
-      {logOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form
-            onSubmit={handleLogDispatch}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
-          >
-            <div>
-              <h3 className="text-base font-bold text-blue-950">
-                Log {selections.length} Parcel(s) to Courier Portal
-              </h3>
-              <p className="text-xs text-slate-500">
-                Save sent date, courier service, and tracking info for future lookup.
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Courier Service / Partner
-              </label>
-              <select
-                value={logPartner}
-                onChange={(e) => setLogPartner(e.target.value)}
-                className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-              >
-                {COURIER_PARTNERS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Sent Date
-                </label>
-                <input
-                  type="date"
-                  value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Package Contents
-                </label>
-                <input
-                  value={logContents}
-                  onChange={(e) => setLogContents(e.target.value)}
-                  placeholder="e.g. 2027 Diaries"
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {selections.length === 1 && (
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Tracking / Consignment No (Optional)
-                </label>
-                <input
-                  value={logTracking}
-                  onChange={(e) => setLogTracking(e.target.value)}
-                  placeholder="Can also be entered later in Courier Portal"
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setLogOpen(false)}
-                className="rounded-lg border border-sky-200 px-4 py-2 text-xs font-medium text-blue-950 hover:bg-sky-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={logBusy}
-                className="rounded-lg bg-blue-950 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-900 disabled:opacity-60"
-              >
-                {logBusy ? 'Saving...' : 'Save to Courier Portal'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <LogBatchModal
+        isOpen={logOpen}
+        selections={selections}
+        onClose={() => setLogOpen(false)}
+        onSubmitBatch={handleLogDispatch}
+      />
 
       {/* Printable A4 Sheet */}
       <div

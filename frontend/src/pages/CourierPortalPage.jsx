@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
   Check,
   FileSpreadsheet,
   Package,
+  PenLine,
   Plus,
   Search,
   Trash2,
@@ -10,19 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import LogBatchModal, {
+  COURIER_PARTNERS,
+  DISPATCH_STATUSES,
+} from '../components/LogBatchModal';
 import { exportShipmentsToExcel } from '../utils/excelExport';
-
-const STATUS_OPTIONS = ['Packed', 'Dispatched', 'In Transit', 'Delivered', 'Returned'];
-const COURIER_PARTNERS = [
-  'India Post / Speed Post',
-  'DTDC',
-  'Professional Courier',
-  'Blue Dart',
-  'Delhivery',
-  'KSRTC Parcel',
-  'Hand Delivery',
-  'Other',
-];
 
 const STATUS_BADGE = {
   Packed: 'bg-slate-100 text-slate-700',
@@ -32,42 +26,44 @@ const STATUS_BADGE = {
   Returned: 'bg-red-100 text-red-700',
 };
 
+const EMPTY_NEW_FORM = {
+  school: null,
+  recipient_name: '',
+  affiliation_no: '',
+  district: '',
+  state_region: '',
+  phone: '',
+  partner_choice: 'India Post / Speed Post',
+  custom_partner: '',
+  tracking_number: '',
+  dispatch_status: 'Packed',
+  sent_date: new Date().toISOString().slice(0, 10),
+  package_contents: '',
+  notes: '',
+};
+
 export default function CourierPortalPage({
   selections,
   onLogBatchToPortal,
 }) {
   const [shipments, setShipments] = useState([]);
+  const [schoolsList, setSchoolsList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [partnerFilter, setPartnerFilter] = useState('all');
 
-  const [trackingDrafts, setTrackingDrafts] = useState({});
+  // Per-row inline edits: { [id]: { tracking_number, package_contents, notes } }
+  const [rowDrafts, setRowDrafts] = useState({});
   const [savedId, setSavedId] = useState(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
-
-  const [newForm, setNewForm] = useState({
-    recipient_name: '',
-    affiliation_no: '',
-    district: '',
-    phone: '',
-    courier_partner: 'India Post / Speed Post',
-    tracking_number: '',
-    dispatch_status: 'Dispatched',
-    sent_date: new Date().toISOString().slice(0, 10),
-    package_contents: '',
-    notes: '',
-  });
-
-  const [batchForm, setBatchForm] = useState({
-    courier_partner: 'India Post / Speed Post',
-    dispatch_status: 'Dispatched',
-    sent_date: new Date().toISOString().slice(0, 10),
-    package_contents: '',
-    tracking_number: '',
-  });
+  const [recipientMode, setRecipientMode] = useState('school'); // 'school' | 'manual'
+  const [schoolQuery, setSchoolQuery] = useState('');
+  const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [newForm, setNewForm] = useState(EMPTY_NEW_FORM);
+  const [formError, setFormError] = useState('');
 
   const loadShipments = useCallback(async () => {
     setLoading(true);
@@ -88,10 +84,60 @@ export default function CourierPortalPage({
     return () => clearTimeout(t);
   }, [loadShipments]);
 
-  const handleSaveTracking = async (shipment) => {
-    const value = trackingDrafts[shipment.id] ?? shipment.tracking_number ?? '';
-    const updated = await api.updateShipment(shipment.id, { tracking_number: value });
+  useEffect(() => {
+    api
+      .getSchools({ status: 'Active' })
+      .then((list) => setSchoolsList(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  }, []);
+
+  const filteredSchools = useMemo(() => {
+    const needle = schoolQuery.trim().toLowerCase();
+    if (!needle) return schoolsList;
+    return schoolsList.filter((s) =>
+      [s.name, s.excel_name, s.affiliation_no, s.district]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle)
+    );
+  }, [schoolsList, schoolQuery]);
+
+  const partnerFilterOptions = useMemo(() => {
+    const set = new Set(COURIER_PARTNERS.filter((p) => p !== 'Other'));
+    shipments.forEach((s) => {
+      if (s.courier_partner) set.add(s.courier_partner);
+    });
+    return [...set];
+  }, [shipments]);
+
+  const updateRowDraft = (shipment, field, value) => {
+    setRowDrafts((prev) => ({
+      ...prev,
+      [shipment.id]: {
+        tracking_number:
+          prev[shipment.id]?.tracking_number ?? shipment.tracking_number ?? '',
+        package_contents:
+          prev[shipment.id]?.package_contents ?? shipment.package_contents ?? '',
+        notes: prev[shipment.id]?.notes ?? shipment.notes ?? '',
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleSaveRow = async (shipment) => {
+    const draft = rowDrafts[shipment.id];
+    if (!draft) return;
+    const updated = await api.updateShipment(shipment.id, {
+      tracking_number: draft.tracking_number,
+      package_contents: draft.package_contents,
+      notes: draft.notes,
+    });
     setShipments((prev) => prev.map((s) => (s.id === shipment.id ? updated : s)));
+    setRowDrafts((prev) => {
+      const next = { ...prev };
+      delete next[shipment.id];
+      return next;
+    });
     setSavedId(shipment.id);
     setTimeout(() => setSavedId((curr) => (curr === shipment.id ? null : curr)), 1400);
   };
@@ -106,37 +152,91 @@ export default function CourierPortalPage({
     setShipments((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const handlePickSchool = (idStr) => {
+    setSelectedSchoolId(idStr);
+    const school = schoolsList.find((s) => String(s.id) === String(idStr));
+    if (!school) {
+      setNewForm((prev) => ({
+        ...prev,
+        school: null,
+        recipient_name: '',
+        affiliation_no: '',
+        district: '',
+        state_region: '',
+        phone: '',
+      }));
+      return;
+    }
+    const phones = [school.phone_primary, school.phone_secondary]
+      .filter(Boolean)
+      .join(' / ');
+    setNewForm((prev) => ({
+      ...prev,
+      school: school.id,
+      recipient_name: school.name,
+      affiliation_no: school.affiliation_no,
+      district: school.district,
+      state_region: school.state_region,
+      phone: phones,
+    }));
+  };
+
+  const openAddModal = () => {
+    setFormError('');
+    setRecipientMode('school');
+    setSchoolQuery('');
+    setSelectedSchoolId('');
+    setNewForm({
+      ...EMPTY_NEW_FORM,
+      sent_date: new Date().toISOString().slice(0, 10),
+    });
+    setAddOpen(true);
+  };
+
   const handleCreateSingle = async (e) => {
     e.preventDefault();
-    if (!newForm.recipient_name.trim()) return;
-    await api.createShipment(newForm);
-    setAddOpen(false);
-    setNewForm({
-      recipient_name: '',
-      affiliation_no: '',
-      district: '',
-      phone: '',
-      courier_partner: 'India Post / Speed Post',
-      tracking_number: '',
-      dispatch_status: 'Dispatched',
-      sent_date: new Date().toISOString().slice(0, 10),
-      package_contents: '',
-      notes: '',
+    setFormError('');
+    if (!newForm.recipient_name.trim()) {
+      setFormError(
+        recipientMode === 'school'
+          ? 'Please select a school from the dropdown.'
+          : 'Please enter the recipient name.'
+      );
+      return;
+    }
+    if (newForm.partner_choice === 'Other' && !newForm.custom_partner.trim()) {
+      setFormError('Please type the courier partner name.');
+      return;
+    }
+
+    const courierPartner =
+      newForm.partner_choice === 'Other'
+        ? newForm.custom_partner.trim()
+        : newForm.partner_choice;
+
+    await api.createShipment({
+      school: recipientMode === 'school' ? newForm.school : null,
+      recipient_name: newForm.recipient_name.trim(),
+      affiliation_no:
+        recipientMode === 'school'
+          ? newForm.affiliation_no
+          : newForm.affiliation_no || 'MANUAL',
+      district: newForm.district.trim(),
+      state_region: newForm.state_region.trim(),
+      phone: newForm.phone.trim(),
+      courier_partner: courierPartner,
+      tracking_number: newForm.tracking_number.trim(),
+      dispatch_status: newForm.dispatch_status,
+      sent_date: newForm.sent_date,
+      package_contents: newForm.package_contents.trim(),
+      notes: newForm.notes.trim(),
     });
+    setAddOpen(false);
     await loadShipments();
   };
 
-  const handleLogBatch = async (e) => {
-    e.preventDefault();
-    await onLogBatchToPortal(batchForm);
-    setBatchOpen(false);
-    setBatchForm({
-      courier_partner: 'India Post / Speed Post',
-      dispatch_status: 'Dispatched',
-      sent_date: new Date().toISOString().slice(0, 10),
-      package_contents: '',
-      tracking_number: '',
-    });
+  const handleLogBatch = async (payload) => {
+    await onLogBatchToPortal(payload);
     await loadShipments();
   };
 
@@ -161,8 +261,8 @@ export default function CourierPortalPage({
               Courier Send Details &amp; Tracking
             </h1>
             <p className="mt-1 text-xs text-sky-100/90">
-              Log dispatched parcels from your printed batches, record courier tracking numbers,
-              and track delivery status.
+              Log dispatched parcels from your printed batches, select schools or type other
+              couriers manually, and edit tracking numbers, parcel contents, and notes inline.
             </p>
           </div>
 
@@ -179,7 +279,7 @@ export default function CourierPortalPage({
             )}
             <button
               type="button"
-              onClick={() => setAddOpen(true)}
+              onClick={openAddModal}
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/50 bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
             >
               <Plus className="h-4 w-4" />
@@ -219,7 +319,7 @@ export default function CourierPortalPage({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search school, tracking number, district, contents..."
+              placeholder="Search school, tracking number, district, contents, notes..."
               className="w-full rounded-xl border border-sky-200 py-2 pl-9 pr-3 text-xs focus:border-sky-600 focus:outline-none"
             />
           </div>
@@ -230,7 +330,7 @@ export default function CourierPortalPage({
             className="rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs font-medium text-blue-950 focus:outline-none"
           >
             <option value="all">All Statuses</option>
-            {STATUS_OPTIONS.map((st) => (
+            {DISPATCH_STATUSES.map((st) => (
               <option key={st} value={st}>
                 {st}
               </option>
@@ -243,7 +343,7 @@ export default function CourierPortalPage({
             className="rounded-xl border border-sky-200 bg-white px-3 py-2 text-xs font-medium text-blue-950 focus:outline-none"
           >
             <option value="all">All Courier Partners</option>
-            {COURIER_PARTNERS.map((p) => (
+            {partnerFilterOptions.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>
@@ -273,8 +373,8 @@ export default function CourierPortalPage({
                 <th className="px-4 py-3">Courier Service</th>
                 <th className="px-4 py-3">Tracking / Consignment No</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Contents &amp; Notes</th>
-                <th className="w-16 px-4 py-3 text-right">Action</th>
+                <th className="px-4 py-3">Parcel Contents &amp; Editable Notes</th>
+                <th className="w-24 px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -289,14 +389,23 @@ export default function CourierPortalPage({
               )}
 
               {shipments.map((item) => {
-                const draftTracking =
-                  trackingDrafts[item.id] !== undefined
-                    ? trackingDrafts[item.id]
-                    : item.tracking_number || '';
-                const isDirty = draftTracking !== (item.tracking_number || '');
+                const draft = rowDrafts[item.id];
+                const trackingVal = draft
+                  ? draft.tracking_number
+                  : item.tracking_number || '';
+                const contentsVal = draft
+                  ? draft.package_contents
+                  : item.package_contents || '';
+                const notesVal = draft ? draft.notes : item.notes || '';
+
+                const isDirty =
+                  draft &&
+                  (trackingVal !== (item.tracking_number || '') ||
+                    contentsVal !== (item.package_contents || '') ||
+                    notesVal !== (item.notes || ''));
 
                 return (
-                  <tr key={item.id} className="hover:bg-sky-50/40">
+                  <tr key={item.id} className="align-top hover:bg-sky-50/40">
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600">
                       {item.sent_date || '—'}
                     </td>
@@ -311,37 +420,20 @@ export default function CourierPortalPage({
                       {item.courier_partner}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          value={draftTracking}
-                          onChange={(e) =>
-                            setTrackingDrafts({
-                              ...trackingDrafts,
-                              [item.id]: e.target.value,
-                            })
+                      <input
+                        value={trackingVal}
+                        onChange={(e) =>
+                          updateRowDraft(item, 'tracking_number', e.target.value)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveRow(item);
                           }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleSaveTracking(item);
-                            }
-                          }}
-                          placeholder="Enter tracking no..."
-                          className="w-40 rounded-lg border border-sky-200 px-2.5 py-1 font-mono text-xs focus:border-sky-600 focus:outline-none"
-                        />
-                        {isDirty && (
-                          <button
-                            type="button"
-                            onClick={() => handleSaveTracking(item)}
-                            className="rounded-lg bg-blue-950 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-900"
-                          >
-                            Save
-                          </button>
-                        )}
-                        {savedId === item.id && (
-                          <Check className="h-4 w-4 text-emerald-600" />
-                        )}
-                      </div>
+                        }}
+                        placeholder="Enter tracking no..."
+                        className="w-36 rounded-lg border border-sky-200 px-2.5 py-1.5 font-mono text-xs focus:border-sky-600 focus:outline-none"
+                      />
                     </td>
                     <td className="px-4 py-3">
                       <select
@@ -351,28 +443,66 @@ export default function CourierPortalPage({
                           STATUS_BADGE[item.dispatch_status] || 'bg-slate-100 text-slate-700'
                         }`}
                       >
-                        {STATUS_OPTIONS.map((st) => (
+                        {DISPATCH_STATUSES.map((st) => (
                           <option key={st} value={st} className="bg-white text-slate-900">
                             {st}
                           </option>
                         ))}
                       </select>
                     </td>
-                    <td className="max-w-xs px-4 py-3 text-slate-600">
-                      <p>{item.package_contents || '—'}</p>
-                      {item.notes && (
-                        <p className="text-[11px] text-slate-400">{item.notes}</p>
-                      )}
+                    <td className="min-w-[230px] px-4 py-3">
+                      <div className="space-y-1.5">
+                        <input
+                          value={contentsVal}
+                          onChange={(e) =>
+                            updateRowDraft(item, 'package_contents', e.target.value)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveRow(item);
+                            }
+                          }}
+                          placeholder="Parcel contents (e.g. Diaries)..."
+                          className="w-full rounded-lg border border-sky-200 px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-sky-600 focus:outline-none"
+                        />
+                        <input
+                          value={notesVal}
+                          onChange={(e) => updateRowDraft(item, 'notes', e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveRow(item);
+                            }
+                          }}
+                          placeholder="Add / edit notes..."
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-[11px] text-slate-600 focus:border-sky-600 focus:bg-white focus:outline-none"
+                        />
+                      </div>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(item.id)}
-                        title="Delete dispatch log"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {isDirty && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveRow(item)}
+                            className="rounded-lg bg-blue-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-900"
+                          >
+                            Save
+                          </button>
+                        )}
+                        {savedId === item.id && (
+                          <Check className="h-4 w-4 text-emerald-600" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item.id)}
+                          title="Delete dispatch log"
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -382,15 +512,23 @@ export default function CourierPortalPage({
         </div>
       </div>
 
-      {/* Add Single Dispatch Modal */}
+      {/* Add Single Dispatch Modal (School Dropdown OR Manual Recipient + Custom Courier) */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <form
             onSubmit={handleCreateSingle}
-            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+            className="max-h-[92vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-sky-100 pb-3">
-              <h3 className="text-base font-bold text-blue-950">Add Courier Dispatch Entry</h3>
+              <div>
+                <h3 className="text-base font-bold text-blue-950">
+                  Add Courier Dispatch Entry
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Select an Albirr school from the list or type any recipient &amp; courier
+                  manually.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
@@ -400,76 +538,188 @@ export default function CourierPortalPage({
               </button>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Recipient / School Name *
-              </label>
-              <input
-                required
-                value={newForm.recipient_name}
-                onChange={(e) => setNewForm({ ...newForm, recipient_name: e.target.value })}
-                placeholder="e.g. Murshidul Anam Albirr School, Karivallur"
-                className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-              />
+            {formError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {formError}
+              </div>
+            )}
+
+            {/* Recipient Mode Switch */}
+            <div className="flex rounded-xl border border-sky-200 bg-sky-50/70 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecipientMode('school');
+                  setFormError('');
+                }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                  recipientMode === 'school'
+                    ? 'bg-blue-950 text-white shadow-xs'
+                    : 'text-blue-950 hover:bg-sky-100'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Select from School List
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecipientMode('manual');
+                  setSelectedSchoolId('');
+                  setNewForm((prev) => ({
+                    ...prev,
+                    school: null,
+                    recipient_name: '',
+                    affiliation_no: '',
+                    district: '',
+                    state_region: '',
+                    phone: '',
+                  }));
+                  setFormError('');
+                }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                  recipientMode === 'manual'
+                    ? 'bg-blue-950 text-white shadow-xs'
+                    : 'text-blue-950 hover:bg-sky-100'
+                }`}
+              >
+                <PenLine className="h-3.5 w-3.5" />
+                Other / Manual Type
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  District
-                </label>
-                <input
-                  value={newForm.district}
-                  onChange={(e) => setNewForm({ ...newForm, district: e.target.value })}
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
+            {recipientMode === 'school' ? (
+              <div className="space-y-2.5 rounded-xl border border-sky-200 bg-sky-50/40 p-3.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Filter School Dropdown
+                  </label>
+                  <input
+                    value={schoolQuery}
+                    onChange={(e) => setSchoolQuery(e.target.value)}
+                    placeholder="Type school name, place, or affiliation no to filter..."
+                    className="w-full rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs focus:border-sky-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Select Albirr School * ({filteredSchools.length} matching)
+                  </label>
+                  <select
+                    value={selectedSchoolId}
+                    onChange={(e) => handlePickSchool(e.target.value)}
+                    className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs font-medium focus:border-sky-600 focus:outline-none"
+                  >
+                    <option value="">-- Choose a school from directory --</option>
+                    {filteredSchools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.district} · {s.affiliation_no})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {newForm.recipient_name && (
+                  <p className="text-[11px] font-medium text-blue-950">
+                    Selected: <strong>{newForm.recipient_name}</strong> · {newForm.district} ·{' '}
+                    {newForm.phone || 'No phone'}
+                  </p>
+                )}
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Affiliation No
-                </label>
-                <input
-                  value={newForm.affiliation_no}
-                  onChange={(e) => setNewForm({ ...newForm, affiliation_no: e.target.value })}
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Phone
-                </label>
-                <input
-                  value={newForm.phone}
-                  onChange={(e) => setNewForm({ ...newForm, phone: e.target.value })}
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-            </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Recipient / Other Name *
+                  </label>
+                  <input
+                    required
+                    value={newForm.recipient_name}
+                    onChange={(e) =>
+                      setNewForm({ ...newForm, recipient_name: e.target.value })
+                    }
+                    placeholder="Type recipient, vendor, or office name..."
+                    className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+                  />
+                </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      District / City
+                    </label>
+                    <input
+                      value={newForm.district}
+                      onChange={(e) => setNewForm({ ...newForm, district: e.target.value })}
+                      className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Reference / Code
+                    </label>
+                    <input
+                      value={newForm.affiliation_no}
+                      onChange={(e) =>
+                        setNewForm({ ...newForm, affiliation_no: e.target.value })
+                      }
+                      placeholder="Optional"
+                      className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Phone
+                    </label>
+                    <input
+                      value={newForm.phone}
+                      onChange={(e) => setNewForm({ ...newForm, phone: e.target.value })}
+                      className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Courier Partner + Manual Type Option */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
                   Courier Partner
                 </label>
                 <select
-                  value={newForm.courier_partner}
-                  onChange={(e) => setNewForm({ ...newForm, courier_partner: e.target.value })}
+                  value={newForm.partner_choice}
+                  onChange={(e) =>
+                    setNewForm({ ...newForm, partner_choice: e.target.value })
+                  }
                   className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
                 >
                   {COURIER_PARTNERS.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {p === 'Other' ? 'Other (Manual Type)' : p}
                     </option>
                   ))}
                 </select>
+                {newForm.partner_choice === 'Other' && (
+                  <input
+                    value={newForm.custom_partner}
+                    onChange={(e) =>
+                      setNewForm({ ...newForm, custom_partner: e.target.value })
+                    }
+                    placeholder="Type courier name (e.g. ST Courier)"
+                    className="mt-2 w-full rounded-lg border border-sky-300 px-3 py-1.5 text-sm focus:border-sky-600 focus:outline-none"
+                  />
+                )}
               </div>
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
                   Tracking Number
                 </label>
                 <input
                   value={newForm.tracking_number}
-                  onChange={(e) => setNewForm({ ...newForm, tracking_number: e.target.value })}
+                  onChange={(e) =>
+                    setNewForm({ ...newForm, tracking_number: e.target.value })
+                  }
                   placeholder="e.g. EK123456789IN"
                   className="w-full rounded-lg border border-sky-200 px-3 py-2 font-mono text-sm focus:border-sky-600 focus:outline-none"
                 />
@@ -494,10 +744,12 @@ export default function CourierPortalPage({
                 </label>
                 <select
                   value={newForm.dispatch_status}
-                  onChange={(e) => setNewForm({ ...newForm, dispatch_status: e.target.value })}
+                  onChange={(e) =>
+                    setNewForm({ ...newForm, dispatch_status: e.target.value })
+                  }
                   className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
                 >
-                  {STATUS_OPTIONS.map((st) => (
+                  {DISPATCH_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
@@ -506,20 +758,33 @@ export default function CourierPortalPage({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Contents
+                  Parcel Contents
                 </label>
                 <input
                   value={newForm.package_contents}
                   onChange={(e) =>
                     setNewForm({ ...newForm, package_contents: e.target.value })
                   }
-                  placeholder="e.g. Books"
+                  placeholder="e.g. Books / Diaries"
                   className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Notes
+              </label>
+              <textarea
+                rows={2}
+                value={newForm.notes}
+                onChange={(e) => setNewForm({ ...newForm, notes: e.target.value })}
+                placeholder="Optional parcel notes, box count, or remarks..."
+                className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-sky-100 pt-3">
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
@@ -538,105 +803,13 @@ export default function CourierPortalPage({
         </div>
       )}
 
-      {/* Batch Log Modal */}
-      {batchOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <form
-            onSubmit={handleLogBatch}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
-          >
-            <div>
-              <h3 className="text-base font-bold text-blue-950">
-                Log {selections.length} Selected Address(es)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Creates individual dispatch log rows where you can enter tracking numbers.
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Courier Partner
-              </label>
-              <select
-                value={batchForm.courier_partner}
-                onChange={(e) =>
-                  setBatchForm({ ...batchForm, courier_partner: e.target.value })
-                }
-                className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-              >
-                {COURIER_PARTNERS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Sent Date
-                </label>
-                <input
-                  type="date"
-                  value={batchForm.sent_date}
-                  onChange={(e) => setBatchForm({ ...batchForm, sent_date: e.target.value })}
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Status
-                </label>
-                <select
-                  value={batchForm.dispatch_status}
-                  onChange={(e) =>
-                    setBatchForm({ ...batchForm, dispatch_status: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-                >
-                  {STATUS_OPTIONS.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Package Contents
-              </label>
-              <input
-                value={batchForm.package_contents}
-                onChange={(e) =>
-                  setBatchForm({ ...batchForm, package_contents: e.target.value })
-                }
-                placeholder="e.g. 2027 Diary / Textbooks"
-                className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setBatchOpen(false)}
-                className="rounded-lg border border-sky-200 px-4 py-2 text-xs font-medium text-blue-950 hover:bg-sky-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-blue-950 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-900"
-              >
-                Log {selections.length} Parcels
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Batch Log Modal with Packed/Dispatched & Per-School Contents */}
+      <LogBatchModal
+        isOpen={batchOpen}
+        selections={selections}
+        onClose={() => setBatchOpen(false)}
+        onSubmitBatch={handleLogBatch}
+      />
     </div>
   );
 }

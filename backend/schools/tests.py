@@ -134,8 +134,40 @@ class ApiEndpointsTests(TestCase):
 
         patch_res = self.client.patch(
             f'/api/shipments/{sid}/',
-            {'dispatch_status': 'Delivered'},
+            {'dispatch_status': 'Delivered', 'notes': 'Signed by Principal'},
             format='json',
         )
         self.assertEqual(patch_res.status_code, 200)
         self.assertEqual(patch_res.json()['dispatch_status'], 'Delivered')
+        self.assertEqual(patch_res.json()['notes'], 'Signed by Principal')
+
+    def test_courier_batch_per_school_contents(self):
+        self.client.post('/api/selections/', {'school_ids': [self.s1.id, self.s2.id]}, format='json')
+        sels = self.client.get('/api/selections/').json()['items']
+        res = self.client.post(
+            '/api/shipments/log-batch/',
+            {
+                'courier_partner': 'ST Courier',
+                'dispatch_status': 'Packed',
+                'items': [
+                    {
+                        'selection_id': sels[0]['id'],
+                        'package_contents': '50 Diaries',
+                        'tracking_number': 'ST1001',
+                        'notes': 'Box 1',
+                    },
+                    {
+                        'selection_id': sels[1]['id'],
+                        'package_contents': 'Textbooks',
+                        'tracking_number': 'ST1002',
+                        'notes': 'Box 2',
+                    },
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.json()['created'], 2)
+        logs = self.client.get('/api/shipments/', {'dispatch_status': 'Packed'}).json()
+        contents = {row['package_contents'] for row in logs}
+        self.assertEqual(contents, {'50 Diaries', 'Textbooks'})

@@ -729,27 +729,50 @@ export const staticApi = {
     let nextId = shipments.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     const now = new Date().toISOString();
     const sentDate = payload.sent_date || now.slice(0, 10);
+    const defaultPartner = payload.courier_partner || 'India Post / Speed Post';
+    const defaultStatus = payload.dispatch_status || 'Dispatched';
+    const defaultContents = (payload.package_contents || '').trim();
+    const defaultTracking = (payload.tracking_number || '').trim();
 
-    const created = selections.map((sel) => ({
-      id: nextId++,
-      school: sel.school ? sel.school.id : null,
-      recipient_name: sel.effective_name || 'Recipient',
-      affiliation_no: sel.effective_affiliation_no || '',
-      district: sel.effective_district || '',
-      state_region: sel.effective_state_region || '',
-      phone: [sel.effective_phone_primary, sel.effective_phone_secondary]
-        .filter(Boolean)
-        .join(' / '),
-      courier_partner: payload.courier_partner || 'India Post',
-      tracking_number:
-        selections.length === 1 ? (payload.tracking_number || '').trim() : '',
-      dispatch_status: payload.dispatch_status || 'Dispatched',
-      sent_date: sentDate,
-      package_contents: payload.package_contents || '',
-      notes: sel.notes || '',
-      created_at: now,
-      updated_at: now,
-    }));
+    const overrides = new Map();
+    if (Array.isArray(payload.items)) {
+      payload.items.forEach((ov) => {
+        if (ov && ov.selection_id != null) {
+          overrides.set(ov.selection_id, ov);
+        }
+      });
+    }
+
+    const created = selections.map((sel) => {
+      const ov = overrides.get(sel.id) || {};
+      return {
+        id: nextId++,
+        school: sel.school ? sel.school.id : null,
+        recipient_name: sel.effective_name || 'Recipient',
+        affiliation_no: sel.effective_affiliation_no || '',
+        district: sel.effective_district || '',
+        state_region: sel.effective_state_region || '',
+        phone: [sel.effective_phone_primary, sel.effective_phone_secondary]
+          .filter(Boolean)
+          .join(' / '),
+        courier_partner: (ov.courier_partner || defaultPartner).trim(),
+        tracking_number:
+          ov.tracking_number !== undefined
+            ? String(ov.tracking_number).trim()
+            : selections.length === 1
+            ? defaultTracking
+            : '',
+        dispatch_status: (ov.dispatch_status || defaultStatus).trim(),
+        sent_date: sentDate,
+        package_contents:
+          ov.package_contents !== undefined
+            ? String(ov.package_contents).trim()
+            : defaultContents,
+        notes: ov.notes !== undefined ? String(ov.notes).trim() : sel.notes || '',
+        created_at: now,
+        updated_at: now,
+      };
+    });
 
     saveShipments([...created, ...shipments]);
     return { created: created.length };

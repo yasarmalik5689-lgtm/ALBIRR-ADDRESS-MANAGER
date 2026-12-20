@@ -393,20 +393,29 @@ class CourierShipmentViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='log-batch')
     def log_batch(self, request):
         selections = list(DispatchSelection.objects.select_related('school').all())
-        if not selections:
+        custom_items = request.data.get('items')
+
+        if not selections and not custom_items:
             return Response(
                 {'detail': 'No selected addresses to log.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        courier_partner = (request.data.get('courier_partner') or 'India Post').strip()
+        courier_partner = (request.data.get('courier_partner') or 'India Post / Speed Post').strip()
         dispatch_status = (request.data.get('dispatch_status') or CourierShipment.STATUS_DISPATCHED).strip()
         sent_date = request.data.get('sent_date') or date.today().isoformat()
-        package_contents = (request.data.get('package_contents') or '').strip()
+        default_contents = (request.data.get('package_contents') or '').strip()
         tracking_prefix = (request.data.get('tracking_number') or '').strip()
 
+        overrides_by_sel_id = {}
+        if isinstance(custom_items, list):
+            for entry in custom_items:
+                if isinstance(entry, dict) and entry.get('selection_id') is not None:
+                    overrides_by_sel_id[entry['selection_id']] = entry
+
         created_items = []
-        for idx, sel in enumerate(selections, start=1):
+        for sel in selections:
+            ov = overrides_by_sel_id.get(sel.id, {})
             name = sel.custom_name.strip() or (sel.school.name if sel.school else 'Recipient')
             aff_no = 'MANUAL' if (sel.is_manual or not sel.school) else sel.school.affiliation_no
             district = sel.custom_district.strip() or (sel.school.district if sel.school else '')
@@ -417,6 +426,12 @@ class CourierShipmentViewSet(viewsets.ModelViewSet):
                     sel.custom_phone_secondary.strip() or (sel.school.phone_secondary if sel.school else ''),
                 ] if p
             )
+            item_contents = (ov.get('package_contents') if ov.get('package_contents') is not None else default_contents).strip()
+            item_tracking = (ov.get('tracking_number') if ov.get('tracking_number') is not None else (tracking_prefix if len(selections) == 1 else '')).strip()
+            item_notes = (ov.get('notes') if ov.get('notes') is not None else sel.notes).strip()
+            item_status = (ov.get('dispatch_status') or dispatch_status).strip()
+            item_partner = (ov.get('courier_partner') or courier_partner).strip()
+
             created_items.append(
                 CourierShipment(
                     school=sel.school,
@@ -425,12 +440,12 @@ class CourierShipmentViewSet(viewsets.ModelViewSet):
                     district=district[:100],
                     state_region=state_region[:100],
                     phone=phones[:64],
-                    courier_partner=courier_partner[:100],
-                    tracking_number=tracking_prefix[:100] if len(selections) == 1 else '',
-                    dispatch_status=dispatch_status[:30],
+                    courier_partner=item_partner[:100],
+                    tracking_number=item_tracking[:100],
+                    dispatch_status=item_status[:30],
                     sent_date=sent_date,
-                    package_contents=package_contents[:255],
-                    notes=sel.notes[:255],
+                    package_contents=item_contents[:255],
+                    notes=item_notes[:255],
                 )
             )
 
