@@ -28,7 +28,7 @@ export default function SelectedPage({
 
   const startEdit = (item) => {
     setEditingId(item.id);
-    setSaveToMaster(!item.is_manual);
+    setSaveToMaster(true);
     setDraft({
       custom_name: item.effective_name,
       custom_address: item.effective_address,
@@ -46,7 +46,7 @@ export default function SelectedPage({
     try {
       await onUpdateSelection(item.id, {
         ...draft,
-        save_to_master: item.is_manual ? false : saveToMaster,
+        save_to_master: saveToMaster,
       });
       setEditingId(null);
     } finally {
@@ -351,21 +351,17 @@ export default function SelectedPage({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                    {!item.is_manual ? (
-                      <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={saveToMaster}
-                          onChange={(e) => setSaveToMaster(e.target.checked)}
-                          className="h-4 w-4 rounded border-sky-300 text-blue-900"
-                        />
-                        Also save corrections permanently to master school directory
-                      </label>
-                    ) : (
-                      <span className="text-xs text-slate-500">
-                        Manual one-time courier address
-                      </span>
-                    )}
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={saveToMaster}
+                        onChange={(e) => setSaveToMaster(e.target.checked)}
+                        className="h-4 w-4 rounded border-sky-300 text-blue-900"
+                      />
+                      {item.is_manual
+                        ? 'Also update saved Manual Addresses list'
+                        : 'Also save corrections permanently to master school directory'}
+                    </label>
 
                     <div className="flex items-center gap-2">
                       <button

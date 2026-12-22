@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { PenLine, Plus, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { PenLine, Plus, Save, X } from 'lucide-react';
 
 const INITIAL_FORM = {
   custom_name: '',
@@ -12,12 +12,42 @@ const INITIAL_FORM = {
   notes: '',
 };
 
-export default function ManualAddressModal({ isOpen, onClose, onAddManual }) {
+export default function ManualAddressModal({
+  isOpen,
+  manualRecord = null,
+  defaultAddToQueue = true,
+  onClose,
+  onAddManual,
+  onSaveManualRecord,
+}) {
   const [form, setForm] = useState(INITIAL_FORM);
+  const [addToQueue, setAddToQueue] = useState(defaultAddToQueue);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setAddToQueue(defaultAddToQueue);
+    if (manualRecord) {
+      setForm({
+        custom_name: manualRecord.name || '',
+        custom_address: manualRecord.address || '',
+        custom_district: manualRecord.district || '',
+        custom_state_region: manualRecord.state_region || 'Kerala',
+        custom_pin_code: manualRecord.pin_code || '',
+        custom_phone_primary: manualRecord.phone_primary || '',
+        custom_phone_secondary: manualRecord.phone_secondary || '',
+        notes: manualRecord.notes || '',
+      });
+    } else {
+      setForm(INITIAL_FORM);
+    }
+  }, [isOpen, manualRecord, defaultAddToQueue]);
+
   if (!isOpen) return null;
+
+  const isEdit = Boolean(manualRecord?.id);
 
   const submitForm = async (keepOpen) => {
     if (!form.custom_name.trim() && !form.custom_address.trim()) {
@@ -27,13 +57,31 @@ export default function ManualAddressModal({ isOpen, onClose, onAddManual }) {
     setSaving(true);
     setError('');
     try {
-      await onAddManual(form);
+      if (isEdit && onSaveManualRecord) {
+        await onSaveManualRecord(
+          {
+            name: form.custom_name.trim(),
+            address: form.custom_address.trim(),
+            district: form.custom_district.trim(),
+            state_region: form.custom_state_region.trim() || 'Kerala',
+            pin_code: form.custom_pin_code.trim(),
+            phone_primary: form.custom_phone_primary.trim(),
+            phone_secondary: form.custom_phone_secondary.trim(),
+            notes: form.notes.trim(),
+          },
+          manualRecord.id
+        );
+        onClose();
+        return;
+      }
+
+      await onAddManual({ ...form, addToQueue });
       setForm(INITIAL_FORM);
       if (!keepOpen) {
         onClose();
       }
     } catch (err) {
-      setError(err.message || 'Unable to add manual address.');
+      setError(err.message || 'Unable to save manual address.');
     } finally {
       setSaving(false);
     }
@@ -51,9 +99,13 @@ export default function ManualAddressModal({ isOpen, onClose, onAddManual }) {
           <div className="flex items-center gap-2.5">
             <PenLine className="h-5 w-5 text-sky-300" />
             <div>
-              <h2 className="text-base font-semibold">Type Manual Courier Address</h2>
+              <h2 className="text-base font-semibold">
+                {isEdit ? 'Edit Saved Manual Address' : 'Type Manual Courier Address'}
+              </h2>
               <p className="text-xs text-sky-200">
-                Add any custom recipient directly to your print &amp; Excel dispatch batch.
+                {isEdit
+                  ? 'Update details in your separate Manual Addresses list.'
+                  : 'Automatically saved to your Manual Addresses list for reuse anytime.'}
               </p>
             </div>
           </div>
@@ -176,6 +228,18 @@ export default function ManualAddressModal({ isOpen, onClose, onAddManual }) {
             </div>
           </div>
 
+          {!isEdit && (
+            <label className="flex items-center gap-2 rounded-lg border border-sky-100 bg-sky-50/70 px-3 py-2 text-xs font-medium text-blue-950">
+              <input
+                type="checkbox"
+                checked={addToQueue}
+                onChange={(e) => setAddToQueue(e.target.checked)}
+                className="h-4 w-4 rounded border-sky-300 text-blue-900"
+              />
+              Also select this address in the current Courier / Print Queue
+            </label>
+          )}
+
           <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-sky-100 pt-4">
             <button
               type="button"
@@ -184,21 +248,30 @@ export default function ManualAddressModal({ isOpen, onClose, onAddManual }) {
             >
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => submitForm(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-500 bg-sky-50 px-4 py-2 text-xs font-semibold text-blue-950 hover:bg-sky-100 disabled:opacity-60"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Save &amp; Add Another
-            </button>
+            {!isEdit && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => submitForm(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500 bg-sky-50 px-4 py-2 text-xs font-semibold text-blue-950 hover:bg-sky-100 disabled:opacity-60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Save &amp; Add Another
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-blue-950 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-900 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-950 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-900 disabled:opacity-60"
             >
-              {saving ? 'Adding...' : 'Add to Courier List'}
+              {isEdit && <Save className="h-3.5 w-3.5" />}
+              {saving
+                ? 'Saving...'
+                : isEdit
+                ? 'Save Changes'
+                : addToQueue
+                ? 'Save & Add to Courier List'
+                : 'Save to Manual List'}
             </button>
           </div>
         </form>

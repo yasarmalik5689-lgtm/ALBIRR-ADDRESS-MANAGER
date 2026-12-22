@@ -1,7 +1,7 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import DispatchSelection, School
+from .models import DispatchSelection, ManualAddress, School
 from .services.normalization import clean_text, extract_pin_code, normalize_district_and_region
 
 
@@ -111,6 +111,35 @@ class ApiEndpointsTests(TestCase):
         self.assertTrue(data['is_manual'])
         self.assertEqual(data['effective_pin_code'], '673004')
         self.assertEqual(data['effective_affiliation_no'], 'MANUAL')
+        self.assertIsNotNone(data['manual_address_id'])
+
+        # Manual address must be saved in ManualAddress and NOT pollute School list
+        self.assertEqual(ManualAddress.objects.count(), 1)
+        self.assertEqual(School.objects.count(), 3)
+
+        # Clearing queue keeps the saved ManualAddress, and we can re-select it
+        self.client.delete('/api/selections/')
+        self.assertEqual(DispatchSelection.objects.count(), 0)
+        list_res = self.client.get('/api/manual-addresses/', {'q': 'Al-Falah'})
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(len(list_res.json()), 1)
+        mid = list_res.json()[0]['id']
+        self.assertFalse(list_res.json()[0]['is_selected'])
+
+        readd_res = self.client.post('/api/selections/', {'manual_address_ids': [mid]}, format='json')
+        self.assertEqual(readd_res.status_code, 200)
+        self.assertEqual(readd_res.json()['count'], 1)
+        self.assertEqual(readd_res.json()['items'][0]['effective_name'], 'Al-Falah Book Depot')
+
+        # Updating selection with save_to_master updates the saved ManualAddress
+        sel_id = readd_res.json()['items'][0]['id']
+        patch_res = self.client.patch(
+            f'/api/selections/{sel_id}/',
+            {'custom_phone_primary': '9895000000', 'save_to_master': True},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(ManualAddress.objects.get(pk=mid).phone_primary, '9895000000')
 
     def test_courier_shipment_logging_and_tracking(self):
         self.client.post('/api/selections/', {'school_ids': [self.s1.id]}, format='json')

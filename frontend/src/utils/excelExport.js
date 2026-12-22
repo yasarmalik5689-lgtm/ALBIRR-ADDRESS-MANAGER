@@ -210,3 +210,47 @@ export async function exportShipmentsToExcel(shipments) {
   const dateStr = new Date().toISOString().slice(0, 10);
   triggerDownload(buffer, `Albirr_Courier_Log_${dateStr}.xlsx`);
 }
+
+export async function exportManualAddressesToExcel(
+  addresses,
+  filenamePrefix = 'Albirr_Manual_Addresses'
+) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Albirr Address Manager';
+  const sheet = workbook.addWorksheet('Manual Addresses');
+
+  sheet.columns = [
+    { header: 'Sl. No.', key: 'sl_no', width: 8 },
+    { header: 'Recipient / Name', key: 'name', width: 38 },
+    { header: 'District / City', key: 'district', width: 20 },
+    { header: 'State / Country', key: 'state_region', width: 16 },
+    { header: 'Courier Address', key: 'address', width: 45 },
+    { header: 'PIN Code', key: 'pin_code', width: 12 },
+    { header: 'Primary Phone', key: 'phone_primary', width: 18 },
+    { header: 'Secondary Phone', key: 'phone_secondary', width: 18 },
+    { header: 'Notes', key: 'notes', width: 26 },
+  ];
+
+  styleHeaderRow(sheet.getRow(1));
+
+  addresses.forEach((m, idx) => {
+    const row = sheet.addRow({
+      sl_no: idx + 1,
+      name: m.name,
+      district: m.district,
+      state_region: m.state_region,
+      address: m.address,
+      pin_code: m.pin_code,
+      phone_primary: m.phone_primary,
+      phone_secondary: m.phone_secondary,
+      notes: m.notes || '',
+    });
+    row.eachCell((cell) => {
+      cell.alignment = { vertical: 'top', wrapText: true };
+    });
+  });
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  triggerDownload(buffer, `${filenamePrefix}_${dateStr}.xlsx`);
+}

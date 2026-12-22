@@ -30,8 +30,9 @@ const EMPTY_NEW_FORM = {
   school: null,
   recipient_name: '',
   affiliation_no: '',
+  address: '',
   district: '',
-  state_region: '',
+  state_region: 'Kerala',
   phone: '',
   partner_choice: 'India Post / Speed Post',
   custom_partner: '',
@@ -45,9 +46,11 @@ const EMPTY_NEW_FORM = {
 export default function CourierPortalPage({
   selections,
   onLogBatchToPortal,
+  onManualAddressSaved,
 }) {
   const [shipments, setShipments] = useState([]);
   const [schoolsList, setSchoolsList] = useState([]);
+  const [manualAddressesList, setManualAddressesList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -59,9 +62,10 @@ export default function CourierPortalPage({
 
   const [addOpen, setAddOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
-  const [recipientMode, setRecipientMode] = useState('school'); // 'school' | 'manual'
+  const [recipientMode, setRecipientMode] = useState('school'); // 'school' | 'saved_manual' | 'manual'
   const [schoolQuery, setSchoolQuery] = useState('');
   const [selectedSchoolId, setSelectedSchoolId] = useState('');
+  const [selectedManualId, setSelectedManualId] = useState('');
   const [newForm, setNewForm] = useState(EMPTY_NEW_FORM);
   const [formError, setFormError] = useState('');
 
@@ -88,6 +92,10 @@ export default function CourierPortalPage({
     api
       .getSchools({ status: 'Active' })
       .then((list) => setSchoolsList(Array.isArray(list) ? list : []))
+      .catch(() => {});
+    api
+      .getManualAddresses()
+      .then((list) => setManualAddressesList(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
 
@@ -181,15 +189,51 @@ export default function CourierPortalPage({
     }));
   };
 
+  const handlePickManual = (idStr) => {
+    setSelectedManualId(idStr);
+    const manual = manualAddressesList.find((m) => String(m.id) === String(idStr));
+    if (!manual) {
+      setNewForm((prev) => ({
+        ...prev,
+        school: null,
+        recipient_name: '',
+        affiliation_no: '',
+        address: '',
+        district: '',
+        state_region: 'Kerala',
+        phone: '',
+      }));
+      return;
+    }
+    const phones = [manual.phone_primary, manual.phone_secondary]
+      .filter(Boolean)
+      .join(' / ');
+    setNewForm((prev) => ({
+      ...prev,
+      school: null,
+      recipient_name: manual.name,
+      affiliation_no: 'MANUAL',
+      address: manual.address || '',
+      district: manual.district || '',
+      state_region: manual.state_region || 'Kerala',
+      phone: phones,
+    }));
+  };
+
   const openAddModal = () => {
     setFormError('');
     setRecipientMode('school');
     setSchoolQuery('');
     setSelectedSchoolId('');
+    setSelectedManualId('');
     setNewForm({
       ...EMPTY_NEW_FORM,
       sent_date: new Date().toISOString().slice(0, 10),
     });
+    api
+      .getManualAddresses()
+      .then((list) => setManualAddressesList(Array.isArray(list) ? list : []))
+      .catch(() => {});
     setAddOpen(true);
   };
 
@@ -200,6 +244,8 @@ export default function CourierPortalPage({
       setFormError(
         recipientMode === 'school'
           ? 'Please select a school from the dropdown.'
+          : recipientMode === 'saved_manual'
+          ? 'Please select a saved manual address.'
           : 'Please enter the recipient name.'
       );
       return;
@@ -213,6 +259,20 @@ export default function CourierPortalPage({
       newForm.partner_choice === 'Other'
         ? newForm.custom_partner.trim()
         : newForm.partner_choice;
+
+    if (recipientMode === 'manual') {
+      await api.createManualAddress({
+        name: newForm.recipient_name.trim(),
+        address: newForm.address.trim(),
+        district: newForm.district.trim(),
+        state_region: newForm.state_region.trim() || 'Kerala',
+        phone_primary: newForm.phone.trim(),
+        notes: newForm.notes.trim(),
+      });
+      if (onManualAddressSaved) {
+        onManualAddressSaved();
+      }
+    }
 
     await api.createShipment({
       school: recipientMode === 'school' ? newForm.school : null,
@@ -545,46 +605,77 @@ export default function CourierPortalPage({
             )}
 
             {/* Recipient Mode Switch */}
-            <div className="flex rounded-xl border border-sky-200 bg-sky-50/70 p-1">
+            {/* Recipient Mode Toggle: School List vs Saved Manual List vs New Manual */}
+            <div className="flex flex-wrap rounded-xl border border-sky-200 bg-sky-50/70 p-1">
               <button
                 type="button"
                 onClick={() => {
                   setRecipientMode('school');
+                  setSelectedManualId('');
                   setFormError('');
                 }}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
                   recipientMode === 'school'
                     ? 'bg-blue-950 text-white shadow-xs'
                     : 'text-blue-950 hover:bg-sky-100'
                 }`}
               >
                 <Building2 className="h-3.5 w-3.5" />
-                Select from School List
+                School List
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecipientMode('saved_manual');
+                  setSelectedSchoolId('');
+                  setSelectedManualId('');
+                  setNewForm((prev) => ({
+                    ...prev,
+                    school: null,
+                    recipient_name: '',
+                    affiliation_no: 'MANUAL',
+                    address: '',
+                    district: '',
+                    state_region: 'Kerala',
+                    phone: '',
+                  }));
+                  setFormError('');
+                }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                  recipientMode === 'saved_manual'
+                    ? 'bg-blue-950 text-white shadow-xs'
+                    : 'text-blue-950 hover:bg-sky-100'
+                }`}
+              >
+                <Package className="h-3.5 w-3.5" />
+                Manual List ({manualAddressesList.length})
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setRecipientMode('manual');
                   setSelectedSchoolId('');
+                  setSelectedManualId('');
                   setNewForm((prev) => ({
                     ...prev,
                     school: null,
                     recipient_name: '',
                     affiliation_no: '',
+                    address: '',
                     district: '',
-                    state_region: '',
+                    state_region: 'Kerala',
                     phone: '',
                   }));
                   setFormError('');
                 }}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
                   recipientMode === 'manual'
                     ? 'bg-blue-950 text-white shadow-xs'
                     : 'text-blue-950 hover:bg-sky-100'
                 }`}
               >
                 <PenLine className="h-3.5 w-3.5" />
-                Other / Manual Type
+                New Manual Type
               </button>
             </div>
 
@@ -625,11 +716,38 @@ export default function CourierPortalPage({
                   </p>
                 )}
               </div>
+            ) : recipientMode === 'saved_manual' ? (
+              <div className="space-y-2.5 rounded-xl border border-sky-200 bg-sky-50/40 p-3.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Select Saved Manual Address * ({manualAddressesList.length} saved)
+                  </label>
+                  <select
+                    value={selectedManualId}
+                    onChange={(e) => handlePickManual(e.target.value)}
+                    className="w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs font-medium focus:border-sky-600 focus:outline-none"
+                  >
+                    <option value="">-- Choose from Manual Address List --</option>
+                    {manualAddressesList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} {m.district ? `(${m.district})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {newForm.recipient_name && (
+                  <p className="text-[11px] font-medium text-blue-950">
+                    Selected: <strong>{newForm.recipient_name}</strong>
+                    {newForm.district ? ` · ${newForm.district}` : ''}
+                    {newForm.phone ? ` · ${newForm.phone}` : ''}
+                  </p>
+                )}
+              </div>
             ) : (
               <div className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Recipient / Other Name *
+                    Recipient / Other Name * (also saves to Manual Addresses list)
                   </label>
                   <input
                     required
@@ -638,6 +756,19 @@ export default function CourierPortalPage({
                       setNewForm({ ...newForm, recipient_name: e.target.value })
                     }
                     placeholder="Type recipient, vendor, or office name..."
+                    className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Delivery Address (saved automatically to Manual Addresses list)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newForm.address}
+                    onChange={(e) => setNewForm({ ...newForm, address: e.target.value })}
+                    placeholder="House / Building, Street, Post Office, PIN..."
                     className="w-full rounded-lg border border-sky-200 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
                   />
                 </div>

@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Globe2,
   MapPin,
+  PenLine,
   Search,
 } from 'lucide-react';
 
@@ -75,10 +76,10 @@ export default function DashboardPage({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <button
           type="button"
-          onClick={() => onNavigateDirectory({})}
+          onClick={() => onNavigateDirectory({ listView: 'schools' })}
           className="flex items-start justify-between rounded-2xl border border-sky-200 bg-white p-5 text-left shadow-sm transition hover:border-sky-400 hover:shadow-md"
         >
           <div>
@@ -92,6 +93,25 @@ export default function DashboardPage({
           </div>
           <div className="rounded-xl bg-sky-100 p-3 text-blue-900">
             <Building2 className="h-6 w-6" />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateDirectory({ listView: 'manual' })}
+          className="flex items-start justify-between rounded-2xl border border-sky-200 bg-white p-5 text-left shadow-sm transition hover:border-sky-400 hover:shadow-md"
+        >
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Manual Addresses
+            </p>
+            <p className="mt-2 text-3xl font-bold text-blue-950">
+              {totals.manual_addresses || 0}
+            </p>
+            <p className="mt-1 text-xs text-sky-700">Saved custom address list →</p>
+          </div>
+          <div className="rounded-xl bg-blue-950 p-3 text-sky-300">
+            <PenLine className="h-6 w-6" />
           </div>
         </button>
 

@@ -73,14 +73,48 @@ const serverApi = {
     });
   },
 
+  getManualAddresses(params = {}) {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        qs.set(key, String(value));
+      }
+    });
+    const query = qs.toString();
+    return request(`/manual-addresses/${query ? `?${query}` : ''}`);
+  },
+
+  createManualAddress(payload) {
+    return request('/manual-addresses/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateManualAddress(id, payload) {
+    return request(`/manual-addresses/${id}/`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteManualAddress(id) {
+    return request(`/manual-addresses/${id}/`, {
+      method: 'DELETE',
+    });
+  },
+
   getSelections() {
     return request('/selections/');
   },
 
-  addSelections(schoolIds) {
+  addSelections(schoolIds = [], manualAddressIds = []) {
     return request('/selections/', {
       method: 'POST',
-      body: JSON.stringify({ school_ids: schoolIds }),
+      body: JSON.stringify({
+        school_ids: schoolIds,
+        manual_address_ids: manualAddressIds,
+      }),
     });
   },
 
@@ -91,10 +125,13 @@ const serverApi = {
     });
   },
 
-  removeSelections(schoolIds) {
+  removeSelections(schoolIds = [], manualAddressIds = []) {
     return request('/selections/', {
       method: 'DELETE',
-      body: JSON.stringify({ school_ids: schoolIds }),
+      body: JSON.stringify({
+        school_ids: schoolIds,
+        manual_address_ids: manualAddressIds,
+      }),
     });
   },
 

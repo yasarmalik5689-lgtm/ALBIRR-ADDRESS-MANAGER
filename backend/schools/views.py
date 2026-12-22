@@ -8,10 +8,11 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import CourierShipment, DispatchSelection, School
+from .models import CourierShipment, DispatchSelection, ManualAddress, School
 from .serializers import (
     CourierShipmentSerializer,
     DispatchSelectionSerializer,
+    ManualAddressSerializer,
     SchoolSerializer,
 )
 from .services.importer import parse_uploaded_table, upsert_school_rows
@@ -153,6 +154,9 @@ def dashboard_summary(request):
         'districts': sorted(set(all_schools.values_list('district', flat=True)) - {''}),
         'states': sorted(set(all_schools.values_list('state_region', flat=True)) - {''}),
         'affiliation_types': sorted(set(all_schools.values_list('affiliation_type', flat=True)) - {''}),
+        'manual_districts': sorted(
+            set(ManualAddress.objects.values_list('district', flat=True)) - {''}
+        ),
     }
 
     return Response({
@@ -162,6 +166,7 @@ def dashboard_summary(request):
             'test_schools': School.objects.filter(status=School.STATUS_TEST).count(),
             'incomplete_addresses': incomplete_qs.count(),
             'selected_for_courier': DispatchSelection.objects.count(),
+            'manual_addresses': ManualAddress.objects.count(),
             'districts_covered': active_qs.values('district').distinct().count(),
             'regions_covered': active_qs.values('state_region').distinct().count(),
         },
@@ -173,11 +178,120 @@ def dashboard_summary(request):
     })
 
 
+def _upsert_manual_address(
+    *,
+    name,
+    address,
+    district='',
+    state_region='Kerala',
+    pin_code='',
+    phone_primary='',
+    phone_secondary='',
+    notes='',
+):
+    """Save a manual address record or update an existing matching entry."""
+    clean_name = (name or '').strip() or 'Recipient'
+    clean_address = (address or '').strip()
+    clean_pin = (pin_code or '').strip() or (extract_pin_code(clean_address) if clean_address else '')
+    clean_district = (district or '').strip().upper()
+    clean_state = (state_region or '').strip() or 'Kerala'
+    clean_p1 = (phone_primary or '').strip()
+    clean_p2 = (phone_secondary or '').strip()
+    clean_notes = (notes or '').strip()
+
+    existing = ManualAddress.objects.filter(
+        name__iexact=clean_name,
+        address__iexact=clean_address,
+    ).first()
+
+    if existing:
+        if clean_district:
+            existing.district = clean_district
+        if clean_state:
+            existing.state_region = clean_state
+        if clean_pin:
+            existing.pin_code = clean_pin
+        if clean_p1:
+            existing.phone_primary = clean_p1
+        if clean_p2:
+            existing.phone_secondary = clean_p2
+        if clean_notes:
+            existing.notes = clean_notes
+        existing.save()
+        return existing
+
+    return ManualAddress.objects.create(
+        name=clean_name,
+        address=clean_address,
+        district=clean_district,
+        state_region=clean_state,
+        pin_code=clean_pin,
+        phone_primary=clean_p1,
+        phone_secondary=clean_p2,
+        notes=clean_notes,
+    )
+
+
+class ManualAddressViewSet(viewsets.ModelViewSet):
+    """CRUD and search endpoints for saved addresses created manually."""
+
+    serializer_class = ManualAddressSerializer
+    queryset = ManualAddress.objects.all()
+
+    def get_queryset(self):
+        qs = ManualAddress.objects.all()
+        q = (self.request.query_params.get('q') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(name__icontains=q)
+                | Q(address__icontains=q)
+                | Q(district__icontains=q)
+                | Q(state_region__icontains=q)
+                | Q(pin_code__icontains=q)
+                | Q(phone_primary__icontains=q)
+                | Q(phone_secondary__icontains=q)
+                | Q(notes__icontains=q)
+            )
+        district = (self.request.query_params.get('district') or '').strip()
+        if district and district.lower() != 'all':
+            qs = qs.filter(district__iexact=district)
+        return qs
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx['selected_manual_ids'] = set(
+            DispatchSelection.objects.filter(manual_address_id__isnull=False).values_list(
+                'manual_address_id', flat=True
+            )
+        )
+        return ctx
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        pin = (data.get('pin_code') or '').strip() or extract_pin_code(data.get('address', ''))
+        serializer.save(
+            district=(data.get('district') or '').strip().upper(),
+            state_region=(data.get('state_region') or '').strip() or 'Kerala',
+            pin_code=pin,
+        )
+
+    def perform_update(self, serializer):
+        data = serializer.validated_data
+        kwargs = {}
+        if 'district' in data:
+            kwargs['district'] = (data.get('district') or '').strip().upper()
+        if 'address' in data and not (data.get('pin_code') or '').strip():
+            extracted = extract_pin_code(data['address'])
+            if extracted:
+                kwargs['pin_code'] = extracted
+        serializer.save(**kwargs)
+
+
 class SelectionListView(APIView):
     """Manage the active courier dispatch selection queue."""
 
     def _serialize_all(self):
-        selections = DispatchSelection.objects.select_related('school').all()
+        selections = DispatchSelection.objects.select_related('school', 'manual_address').all()
         selected_ids = {s.school_id for s in selections if s.school_id is not None}
         data = DispatchSelectionSerializer(
             selections,
@@ -195,25 +309,58 @@ class SelectionListView(APIView):
         if school_ids is None and request.data.get('school_id') is not None:
             school_ids = [request.data.get('school_id')]
 
-        if not isinstance(school_ids, list) or not school_ids:
+        manual_address_ids = request.data.get('manual_address_ids')
+        if manual_address_ids is None and request.data.get('manual_address_id') is not None:
+            manual_address_ids = [request.data.get('manual_address_id')]
+
+        has_schools = isinstance(school_ids, list) and len(school_ids) > 0
+        has_manuals = isinstance(manual_address_ids, list) and len(manual_address_ids) > 0
+        if not has_schools and not has_manuals:
             return Response(
-                {'detail': 'Provide a non-empty list of school_ids.'},
+                {'detail': 'Provide a non-empty list of school_ids or manual_address_ids.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        existing = set(
-            DispatchSelection.objects.filter(school_id__isnull=False).values_list('school_id', flat=True)
-        )
         max_order = DispatchSelection.objects.aggregate(m=Max('sort_order'))['m'] or 0
-        valid_ids = list(
-            School.objects.filter(id__in=school_ids).values_list('id', flat=True)
-        )
-
         to_create = []
-        for offset, sid in enumerate(valid_ids, start=1):
-            if sid not in existing:
-                to_create.append(DispatchSelection(school_id=sid, sort_order=max_order + offset))
-                existing.add(sid)
+        offset = 0
+
+        if has_schools:
+            existing_schools = set(
+                DispatchSelection.objects.filter(school_id__isnull=False).values_list('school_id', flat=True)
+            )
+            valid_school_ids = list(
+                School.objects.filter(id__in=school_ids).values_list('id', flat=True)
+            )
+            for sid in valid_school_ids:
+                if sid not in existing_schools:
+                    offset += 1
+                    to_create.append(DispatchSelection(school_id=sid, sort_order=max_order + offset))
+                    existing_schools.add(sid)
+
+        if has_manuals:
+            existing_manuals = set(
+                DispatchSelection.objects.filter(manual_address_id__isnull=False).values_list(
+                    'manual_address_id', flat=True
+                )
+            )
+            valid_manuals = {
+                m.id: m for m in ManualAddress.objects.filter(id__in=manual_address_ids)
+            }
+            for mid in manual_address_ids:
+                m_obj = valid_manuals.get(mid)
+                if m_obj and mid not in existing_manuals:
+                    offset += 1
+                    to_create.append(
+                        DispatchSelection(
+                            school=None,
+                            manual_address=m_obj,
+                            is_manual=True,
+                            notes=m_obj.notes,
+                            sort_order=max_order + offset,
+                        )
+                    )
+                    existing_manuals.add(mid)
 
         if to_create:
             DispatchSelection.objects.bulk_create(to_create)
@@ -223,9 +370,21 @@ class SelectionListView(APIView):
 
     def delete(self, request):
         school_ids = request.data.get('school_ids') if isinstance(request.data, dict) else None
+        manual_address_ids = (
+            request.data.get('manual_address_ids') if isinstance(request.data, dict) else None
+        )
+        deleted = 0
         if isinstance(school_ids, list) and school_ids:
-            deleted, _ = DispatchSelection.objects.filter(school_id__in=school_ids).delete()
-        else:
+            d, _ = DispatchSelection.objects.filter(school_id__in=school_ids).delete()
+            deleted += d
+        if isinstance(manual_address_ids, list) and manual_address_ids:
+            d, _ = DispatchSelection.objects.filter(
+                manual_address_id__in=manual_address_ids
+            ).delete()
+            deleted += d
+        if not (isinstance(school_ids, list) and school_ids) and not (
+            isinstance(manual_address_ids, list) and manual_address_ids
+        ):
             deleted, _ = DispatchSelection.objects.all().delete()
 
         data = self._serialize_all()
@@ -233,7 +392,7 @@ class SelectionListView(APIView):
 
 
 class ManualSelectionCreateView(APIView):
-    """Create a manual typed courier address directly in the dispatch queue."""
+    """Create a manual typed courier address, save it permanently, and add it to the queue."""
 
     def post(self, request):
         name = (request.data.get('custom_name') or request.data.get('name') or '').strip()
@@ -248,20 +407,50 @@ class ManualSelectionCreateView(APIView):
         if not pin_code and address:
             pin_code = extract_pin_code(address)
 
-        max_order = DispatchSelection.objects.aggregate(m=Max('sort_order'))['m'] or 0
-        item = DispatchSelection.objects.create(
-            school=None,
-            is_manual=True,
-            custom_name=name or 'Recipient',
-            custom_address=address,
-            custom_district=(request.data.get('custom_district') or request.data.get('district') or '').strip(),
-            custom_state_region=(request.data.get('custom_state_region') or request.data.get('state_region') or '').strip(),
-            custom_pin_code=pin_code,
-            custom_phone_primary=(request.data.get('custom_phone_primary') or request.data.get('phone_primary') or '').strip(),
-            custom_phone_secondary=(request.data.get('custom_phone_secondary') or request.data.get('phone_secondary') or '').strip(),
-            notes=(request.data.get('notes') or '').strip(),
-            sort_order=max_order + 1,
+        district = (request.data.get('custom_district') or request.data.get('district') or '').strip()
+        state_region = (
+            request.data.get('custom_state_region') or request.data.get('state_region') or ''
+        ).strip()
+        phone_primary = (
+            request.data.get('custom_phone_primary') or request.data.get('phone_primary') or ''
+        ).strip()
+        phone_secondary = (
+            request.data.get('custom_phone_secondary') or request.data.get('phone_secondary') or ''
+        ).strip()
+        notes = (request.data.get('notes') or '').strip()
+
+        saved_manual = _upsert_manual_address(
+            name=name,
+            address=address,
+            district=district,
+            state_region=state_region,
+            pin_code=pin_code,
+            phone_primary=phone_primary,
+            phone_secondary=phone_secondary,
+            notes=notes,
         )
+
+        item = DispatchSelection.objects.filter(manual_address=saved_manual).first()
+        if item:
+            if notes:
+                item.notes = notes
+                item.save()
+        else:
+            max_order = DispatchSelection.objects.aggregate(m=Max('sort_order'))['m'] or 0
+            item = DispatchSelection.objects.create(
+                school=None,
+                manual_address=saved_manual,
+                is_manual=True,
+                custom_name=saved_manual.name,
+                custom_address=saved_manual.address,
+                custom_district=saved_manual.district,
+                custom_state_region=saved_manual.state_region,
+                custom_pin_code=saved_manual.pin_code,
+                custom_phone_primary=saved_manual.phone_primary,
+                custom_phone_secondary=saved_manual.phone_secondary,
+                notes=notes,
+                sort_order=max_order + 1,
+            )
 
         selected_ids = set(
             DispatchSelection.objects.filter(school_id__isnull=False).values_list('school_id', flat=True)
@@ -277,7 +466,7 @@ class SelectionDetailView(APIView):
 
     def patch(self, request, pk):
         try:
-            selection = DispatchSelection.objects.select_related('school').get(pk=pk)
+            selection = DispatchSelection.objects.select_related('school', 'manual_address').get(pk=pk)
         except DispatchSelection.DoesNotExist:
             return Response({'detail': 'Selection item not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -296,8 +485,8 @@ class SelectionDetailView(APIView):
             if field in request.data:
                 setattr(selection, field, request.data[field])
 
-        save_to_master = bool(request.data.get('save_to_master')) and selection.school is not None
-        if save_to_master:
+        save_to_master = bool(request.data.get('save_to_master'))
+        if save_to_master and selection.school is not None:
             school = selection.school
             if selection.custom_name.strip():
                 school.name = selection.custom_name.strip()
@@ -325,6 +514,48 @@ class SelectionDetailView(APIView):
                 school.phone_secondary = selection.custom_phone_secondary.strip()
                 selection.custom_phone_secondary = ''
             school.save()
+        elif save_to_master and selection.is_manual:
+            manual = selection.manual_address
+            if manual is None:
+                manual = _upsert_manual_address(
+                    name=selection.custom_name,
+                    address=selection.custom_address,
+                    district=selection.custom_district,
+                    state_region=selection.custom_state_region,
+                    pin_code=selection.custom_pin_code,
+                    phone_primary=selection.custom_phone_primary,
+                    phone_secondary=selection.custom_phone_secondary,
+                    notes=selection.notes,
+                )
+                selection.manual_address = manual
+            else:
+                if selection.custom_name.strip():
+                    manual.name = selection.custom_name.strip()
+                if selection.custom_address.strip():
+                    manual.address = selection.custom_address.strip()
+                if selection.custom_district.strip():
+                    manual.district = selection.custom_district.strip().upper()
+                if selection.custom_state_region.strip():
+                    manual.state_region = selection.custom_state_region.strip()
+                if selection.custom_pin_code.strip():
+                    manual.pin_code = selection.custom_pin_code.strip()
+                elif manual.address:
+                    extracted = extract_pin_code(manual.address)
+                    if extracted:
+                        manual.pin_code = extracted
+                if selection.custom_phone_primary.strip():
+                    manual.phone_primary = selection.custom_phone_primary.strip()
+                if selection.custom_phone_secondary.strip():
+                    manual.phone_secondary = selection.custom_phone_secondary.strip()
+                manual.notes = selection.notes.strip()
+                manual.save()
+            selection.custom_name = ''
+            selection.custom_address = ''
+            selection.custom_district = ''
+            selection.custom_state_region = ''
+            selection.custom_pin_code = ''
+            selection.custom_phone_primary = ''
+            selection.custom_phone_secondary = ''
 
         selection.save()
         selected_ids = set(
@@ -392,7 +623,9 @@ class CourierShipmentViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'], url_path='log-batch')
     def log_batch(self, request):
-        selections = list(DispatchSelection.objects.select_related('school').all())
+        selections = list(
+            DispatchSelection.objects.select_related('school', 'manual_address').all()
+        )
         custom_items = request.data.get('items')
 
         if not selections and not custom_items:
@@ -416,14 +649,15 @@ class CourierShipmentViewSet(viewsets.ModelViewSet):
         created_items = []
         for sel in selections:
             ov = overrides_by_sel_id.get(sel.id, {})
-            name = sel.custom_name.strip() or (sel.school.name if sel.school else 'Recipient')
+            fallback = sel.school or sel.manual_address
+            name = sel.custom_name.strip() or (fallback.name if fallback else 'Recipient')
             aff_no = 'MANUAL' if (sel.is_manual or not sel.school) else sel.school.affiliation_no
-            district = sel.custom_district.strip() or (sel.school.district if sel.school else '')
-            state_region = sel.custom_state_region.strip() or (sel.school.state_region if sel.school else '')
+            district = sel.custom_district.strip() or (fallback.district if fallback else '')
+            state_region = sel.custom_state_region.strip() or (fallback.state_region if fallback else '')
             phones = ' / '.join(
                 p for p in [
-                    sel.custom_phone_primary.strip() or (sel.school.phone_primary if sel.school else ''),
-                    sel.custom_phone_secondary.strip() or (sel.school.phone_secondary if sel.school else ''),
+                    sel.custom_phone_primary.strip() or (fallback.phone_primary if fallback else ''),
+                    sel.custom_phone_secondary.strip() or (fallback.phone_secondary if fallback else ''),
                 ] if p
             )
             item_contents = (ov.get('package_contents') if ov.get('package_contents') is not None else default_contents).strip()

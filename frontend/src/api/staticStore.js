@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import seedSchools from '../data/schoolsSeed.json';
 
 const SCHOOLS_KEY = 'albirr_static_schools_v1';
+const MANUAL_ADDRESSES_KEY = 'albirr_static_manual_addresses_v1';
 const SELECTIONS_KEY = 'albirr_static_selections_v1';
 const SHIPMENTS_KEY = 'albirr_static_shipments_v1';
 
@@ -79,27 +80,108 @@ function saveShipments(shipments) {
   }
 }
 
-function hydrateSelections(rawSelections, schools) {
+function loadManualAddresses() {
+  try {
+    const raw = localStorage.getItem(MANUAL_ADDRESSES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveManualAddresses(items) {
+  try {
+    localStorage.setItem(MANUAL_ADDRESSES_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+function upsertManualAddressRecord(payload) {
+  const list = loadManualAddresses();
+  const cleanName = (payload.custom_name || payload.name || '').trim() || 'Recipient';
+  const cleanAddress = (payload.custom_address || payload.address || '').trim();
+  const cleanDistrict = (payload.custom_district || payload.district || '').trim().toUpperCase();
+  const cleanState = (payload.custom_state_region || payload.state_region || '').trim() || 'Kerala';
+  const cleanPin =
+    (payload.custom_pin_code || payload.pin_code || '').trim() ||
+    (cleanAddress ? extractPinCode(cleanAddress) : '');
+  const cleanP1 = (payload.custom_phone_primary || payload.phone_primary || '').trim();
+  const cleanP2 = (payload.custom_phone_secondary || payload.phone_secondary || '').trim();
+  const cleanNotes = (payload.notes || '').trim();
+  const now = new Date().toISOString();
+
+  const existingIdx = list.findIndex(
+    (m) =>
+      m.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+      (m.address || '').trim().toLowerCase() === cleanAddress.toLowerCase()
+  );
+
+  if (existingIdx !== -1) {
+    const prev = list[existingIdx];
+    const updated = {
+      ...prev,
+      district: cleanDistrict || prev.district,
+      state_region: cleanState || prev.state_region,
+      pin_code: cleanPin || prev.pin_code,
+      phone_primary: cleanP1 || prev.phone_primary,
+      phone_secondary: cleanP2 || prev.phone_secondary,
+      notes: cleanNotes || prev.notes,
+      updated_at: now,
+    };
+    list[existingIdx] = updated;
+    saveManualAddresses(list);
+    return updated;
+  }
+
+  const nextId = list.reduce((m, item) => Math.max(m, item.id), 0) + 1;
+  const created = {
+    id: nextId,
+    name: cleanName,
+    address: cleanAddress,
+    district: cleanDistrict,
+    state_region: cleanState,
+    pin_code: cleanPin,
+    phone_primary: cleanP1,
+    phone_secondary: cleanP2,
+    notes: cleanNotes,
+    created_at: now,
+    updated_at: now,
+  };
+  list.unshift(created);
+  saveManualAddresses(list);
+  return created;
+}
+
+function hydrateSelections(rawSelections, schools, manualAddresses = loadManualAddresses()) {
   const byId = new Map(schools.map((s) => [s.id, s]));
+  const byManualId = new Map(manualAddresses.map((m) => [m.id, m]));
   return rawSelections
     .map((sel) => {
       const school = sel.school_id ? byId.get(sel.school_id) || null : null;
       if (sel.school_id && !school) return null;
+      const manual = sel.manual_address_id ? byManualId.get(sel.manual_address_id) || null : null;
       const isManual = Boolean(sel.is_manual || !school);
+      const fallback = school || manual;
       return {
         ...sel,
+        manual_address_id: sel.manual_address_id || null,
         is_manual: isManual,
         school,
-        effective_name: (sel.custom_name || '').trim() || school?.name || '',
-        effective_address: (sel.custom_address || '').trim() || school?.address || '',
-        effective_district: (sel.custom_district || '').trim() || school?.district || '',
+        effective_name: (sel.custom_name || '').trim() || fallback?.name || '',
+        effective_address: (sel.custom_address || '').trim() || fallback?.address || '',
+        effective_district: (sel.custom_district || '').trim() || fallback?.district || '',
         effective_state_region:
-          (sel.custom_state_region || '').trim() || school?.state_region || '',
-        effective_pin_code: (sel.custom_pin_code || '').trim() || school?.pin_code || '',
+          (sel.custom_state_region || '').trim() || fallback?.state_region || '',
+        effective_pin_code: (sel.custom_pin_code || '').trim() || fallback?.pin_code || '',
         effective_phone_primary:
-          (sel.custom_phone_primary || '').trim() || school?.phone_primary || '',
+          (sel.custom_phone_primary || '').trim() || fallback?.phone_primary || '',
         effective_phone_secondary:
-          (sel.custom_phone_secondary || '').trim() || school?.phone_secondary || '',
+          (sel.custom_phone_secondary || '').trim() || fallback?.phone_secondary || '',
         effective_affiliation_no: isManual ? 'MANUAL' : school?.affiliation_no || '',
         effective_affiliation_type: isManual
           ? 'Manual Entry'
@@ -250,12 +332,16 @@ export const staticApi = {
       .map(([state_region, count]) => ({ state_region, count }))
       .sort((a, b) => b.count - a.count || a.state_region.localeCompare(b.state_region));
 
+    const manualAddresses = loadManualAddresses();
     const nonTest = schools.filter((s) => s.status !== 'Test');
     const filters = {
       districts: [...new Set(nonTest.map((s) => s.district).filter(Boolean))].sort(),
       states: [...new Set(nonTest.map((s) => s.state_region).filter(Boolean))].sort(),
       affiliation_types: [
         ...new Set(nonTest.map((s) => s.affiliation_type).filter(Boolean)),
+      ].sort(),
+      manual_districts: [
+        ...new Set(manualAddresses.map((m) => m.district).filter(Boolean)),
       ].sort(),
     };
 
@@ -275,6 +361,7 @@ export const staticApi = {
         test_schools: testCount,
         incomplete_addresses: incompleteCount,
         selected_for_courier: selections.length,
+        manual_addresses: manualAddresses.length,
         districts_covered: new Set(active.map((s) => s.district)).size,
         regions_covered: new Set(active.map((s) => s.state_region)).size,
       },
@@ -412,25 +499,123 @@ export const staticApi = {
     return null;
   },
 
+  async getManualAddresses(params = {}) {
+    const list = loadManualAddresses();
+    const rawSelections = loadRawSelections();
+    const selectedManualIds = new Set(
+      rawSelections.map((s) => s.manual_address_id).filter(Boolean)
+    );
+    const q = String(params.q || '').trim().toLowerCase();
+    const district = String(params.district || '').trim().toLowerCase();
+
+    return list
+      .filter((m) => {
+        if (district && district !== 'all' && (m.district || '').toLowerCase() !== district) {
+          return false;
+        }
+        if (q) {
+          const hay = [
+            m.name,
+            m.address,
+            m.district,
+            m.state_region,
+            m.pin_code,
+            m.phone_primary,
+            m.phone_secondary,
+            m.notes,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '') || b.id - a.id)
+      .map((m) => ({
+        ...m,
+        is_address_complete: isAddressComplete(m.address),
+        is_selected: selectedManualIds.has(m.id),
+      }));
+  },
+
+  async createManualAddress(payload) {
+    const created = upsertManualAddressRecord(payload);
+    return {
+      ...created,
+      is_address_complete: isAddressComplete(created.address),
+      is_selected: false,
+    };
+  },
+
+  async updateManualAddress(id, payload) {
+    const list = loadManualAddresses();
+    const idx = list.findIndex((m) => m.id === id);
+    if (idx === -1) throw new Error('Manual address not found');
+    const addr = payload.address ?? list[idx].address;
+    const updated = {
+      ...list[idx],
+      ...payload,
+      district: (payload.district ?? list[idx].district).toUpperCase(),
+      state_region: (payload.state_region ?? list[idx].state_region) || 'Kerala',
+      pin_code:
+        (payload.pin_code ?? '').trim() ||
+        extractPinCode(addr) ||
+        list[idx].pin_code,
+      updated_at: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    saveManualAddresses(list);
+    return {
+      ...updated,
+      is_address_complete: isAddressComplete(updated.address),
+    };
+  },
+
+  async deleteManualAddress(id) {
+    const list = loadManualAddresses();
+    const target = list.find((m) => m.id === id);
+    saveManualAddresses(list.filter((m) => m.id !== id));
+
+    const raw = loadRawSelections().map((sel) => {
+      if (sel.manual_address_id !== id) return sel;
+      return {
+        ...sel,
+        manual_address_id: null,
+        custom_name: sel.custom_name || target?.name || '',
+        custom_address: sel.custom_address || target?.address || '',
+        custom_district: sel.custom_district || target?.district || '',
+        custom_state_region: sel.custom_state_region || target?.state_region || '',
+        custom_pin_code: sel.custom_pin_code || target?.pin_code || '',
+        custom_phone_primary: sel.custom_phone_primary || target?.phone_primary || '',
+        custom_phone_secondary: sel.custom_phone_secondary || target?.phone_secondary || '',
+      };
+    });
+    saveRawSelections(raw);
+    return null;
+  },
+
   async getSelections() {
     const schools = loadSchools();
     const items = hydrateSelections(loadRawSelections(), schools);
     return { items, count: items.length };
   },
 
-  async addSelections(schoolIds) {
+  async addSelections(schoolIds = [], manualAddressIds = []) {
     const schools = loadSchools();
+    const manualAddresses = loadManualAddresses();
     const raw = loadRawSelections();
-    const existing = new Set(raw.map((s) => s.school_id).filter(Boolean));
+    const existingSchools = new Set(raw.map((s) => s.school_id).filter(Boolean));
+    const existingManuals = new Set(raw.map((s) => s.manual_address_id).filter(Boolean));
     let nextId = raw.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     let maxOrder = raw.reduce((m, s) => Math.max(m, s.sort_order || 0), 0);
     let added = 0;
 
-    schoolIds.forEach((sid) => {
-      if (!existing.has(sid)) {
+    (schoolIds || []).forEach((sid) => {
+      if (!existingSchools.has(sid)) {
         raw.push({
           id: nextId++,
           school_id: sid,
+          manual_address_id: null,
           is_manual: false,
           custom_name: '',
           custom_address: '',
@@ -443,39 +628,68 @@ export const staticApi = {
           sort_order: ++maxOrder,
           added_at: new Date().toISOString(),
         });
-        existing.add(sid);
+        existingSchools.add(sid);
+        added += 1;
+      }
+    });
+
+    const manualById = new Map(manualAddresses.map((m) => [m.id, m]));
+    (manualAddressIds || []).forEach((mid) => {
+      const mObj = manualById.get(mid);
+      if (mObj && !existingManuals.has(mid)) {
+        raw.push({
+          id: nextId++,
+          school_id: null,
+          manual_address_id: mid,
+          is_manual: true,
+          custom_name: '',
+          custom_address: '',
+          custom_district: '',
+          custom_state_region: '',
+          custom_pin_code: '',
+          custom_phone_primary: '',
+          custom_phone_secondary: '',
+          notes: mObj.notes || '',
+          sort_order: ++maxOrder,
+          added_at: new Date().toISOString(),
+        });
+        existingManuals.add(mid);
         added += 1;
       }
     });
 
     saveRawSelections(raw);
-    const items = hydrateSelections(raw, schools);
+    const items = hydrateSelections(raw, schools, manualAddresses);
     return { items, count: items.length, added };
   },
 
   async addManualSelection(payload) {
     const schools = loadSchools();
+    const savedManual = upsertManualAddressRecord(payload);
     const raw = loadRawSelections();
+    const existingIdx = raw.findIndex((s) => s.manual_address_id === savedManual.id);
+    if (existingIdx !== -1) {
+      if (payload.notes) {
+        raw[existingIdx].notes = payload.notes.trim();
+        saveRawSelections(raw);
+      }
+      return hydrateSelections([raw[existingIdx]], schools)[0];
+    }
+
     const nextId = raw.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     const maxOrder = raw.reduce((m, s) => Math.max(m, s.sort_order || 0), 0);
-    const address = (payload.custom_address || payload.address || '').trim();
     const entry = {
       id: nextId,
       school_id: null,
+      manual_address_id: savedManual.id,
       is_manual: true,
-      custom_name: (payload.custom_name || payload.name || '').trim() || 'Recipient',
-      custom_address: address,
-      custom_district: (payload.custom_district || payload.district || '').trim(),
-      custom_state_region: (payload.custom_state_region || payload.state_region || '').trim(),
-      custom_pin_code:
-        (payload.custom_pin_code || payload.pin_code || '').trim() ||
-        extractPinCode(address),
-      custom_phone_primary: (payload.custom_phone_primary || payload.phone_primary || '').trim(),
-      custom_phone_secondary: (
-        payload.custom_phone_secondary ||
-        payload.phone_secondary ||
-        ''
-      ).trim(),
+      custom_name: savedManual.name,
+      custom_address: savedManual.address,
+      custom_district: savedManual.district,
+      custom_state_region: savedManual.state_region,
+      custom_pin_code: savedManual.pin_code,
+      custom_phone_primary: savedManual.phone_primary,
+      custom_phone_secondary: savedManual.phone_secondary,
       notes: (payload.notes || '').trim(),
       sort_order: maxOrder + 1,
       added_at: new Date().toISOString(),
@@ -485,11 +699,14 @@ export const staticApi = {
     return hydrateSelections([entry], schools)[0];
   },
 
-  async removeSelections(schoolIds) {
+  async removeSelections(schoolIds = [], manualAddressIds = []) {
     const schools = loadSchools();
-    const idSet = new Set(schoolIds);
+    const schoolSet = new Set(schoolIds || []);
+    const manualSet = new Set(manualAddressIds || []);
     const raw = loadRawSelections();
-    const filtered = raw.filter((s) => !idSet.has(s.school_id));
+    const filtered = raw.filter(
+      (s) => !schoolSet.has(s.school_id) && !manualSet.has(s.manual_address_id)
+    );
     saveRawSelections(filtered);
     const items = hydrateSelections(filtered, schools);
     return { items, count: items.length, removed: raw.length - filtered.length };
@@ -535,6 +752,48 @@ export const staticApi = {
         updated.custom_phone_primary = '';
         updated.custom_phone_secondary = '';
       }
+    } else if (payload.save_to_master && updated.is_manual) {
+      const manuals = loadManualAddresses();
+      const mIdx = updated.manual_address_id
+        ? manuals.findIndex((m) => m.id === updated.manual_address_id)
+        : -1;
+      if (mIdx !== -1) {
+        const master = { ...manuals[mIdx] };
+        if (updated.custom_name?.trim()) master.name = updated.custom_name.trim();
+        if (updated.custom_address?.trim()) master.address = updated.custom_address.trim();
+        if (updated.custom_district?.trim())
+          master.district = updated.custom_district.trim().toUpperCase();
+        if (updated.custom_state_region?.trim())
+          master.state_region = updated.custom_state_region.trim();
+        if (updated.custom_pin_code?.trim()) master.pin_code = updated.custom_pin_code.trim();
+        if (updated.custom_phone_primary?.trim())
+          master.phone_primary = updated.custom_phone_primary.trim();
+        if (updated.custom_phone_secondary?.trim())
+          master.phone_secondary = updated.custom_phone_secondary.trim();
+        master.notes = (updated.notes || '').trim();
+        master.updated_at = new Date().toISOString();
+        manuals[mIdx] = master;
+        saveManualAddresses(manuals);
+      } else {
+        const saved = upsertManualAddressRecord({
+          name: updated.custom_name,
+          address: updated.custom_address,
+          district: updated.custom_district,
+          state_region: updated.custom_state_region,
+          pin_code: updated.custom_pin_code,
+          phone_primary: updated.custom_phone_primary,
+          phone_secondary: updated.custom_phone_secondary,
+          notes: updated.notes,
+        });
+        updated.manual_address_id = saved.id;
+      }
+      updated.custom_name = '';
+      updated.custom_address = '';
+      updated.custom_district = '';
+      updated.custom_state_region = '';
+      updated.custom_pin_code = '';
+      updated.custom_phone_primary = '';
+      updated.custom_phone_secondary = '';
     }
 
     raw[idx] = updated;

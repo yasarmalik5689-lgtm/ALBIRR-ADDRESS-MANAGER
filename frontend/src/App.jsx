@@ -39,6 +39,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingSchool, setEditingSchool] = useState(null);
+  const [editingManual, setEditingManual] = useState(null);
 
   const loadCoreData = useCallback(async () => {
     try {
@@ -63,13 +64,23 @@ export default function App() {
     [selections]
   );
 
+  const selectedManualIds = useMemo(
+    () =>
+      new Set(
+        selections
+          .filter((s) => s.manual_address_id)
+          .map((s) => s.manual_address_id)
+      ),
+    [selections]
+  );
+
   const navigateDirectory = (filterOverrides = {}) => {
     setDirectoryInitFilters({ ...filterOverrides, _ts: Date.now() });
     setActiveTab('directory');
   };
 
   const handleAddToSelection = async (schoolIds) => {
-    const res = await api.addSelections(schoolIds);
+    const res = await api.addSelections(schoolIds, []);
     setSelections(res.items || []);
     setDashboard((prev) =>
       prev
@@ -82,7 +93,33 @@ export default function App() {
   };
 
   const handleRemoveFromSelection = async (schoolIds) => {
-    const res = await api.removeSelections(schoolIds);
+    const res = await api.removeSelections(schoolIds, []);
+    setSelections(res.items || []);
+    setDashboard((prev) =>
+      prev
+        ? {
+            ...prev,
+            totals: { ...prev.totals, selected_for_courier: res.count },
+          }
+        : prev
+    );
+  };
+
+  const handleAddManualToSelection = async (manualAddressIds) => {
+    const res = await api.addSelections([], manualAddressIds);
+    setSelections(res.items || []);
+    setDashboard((prev) =>
+      prev
+        ? {
+            ...prev,
+            totals: { ...prev.totals, selected_for_courier: res.count },
+          }
+        : prev
+    );
+  };
+
+  const handleRemoveManualFromSelection = async (manualAddressIds) => {
+    const res = await api.removeSelections([], manualAddressIds);
     setSelections(res.items || []);
     setDashboard((prev) =>
       prev
@@ -134,7 +171,34 @@ export default function App() {
   };
 
   const handleAddManualAddress = async (payload) => {
-    await api.addManualSelection(payload);
+    const { addToQueue = true, ...fields } = payload;
+    if (addToQueue) {
+      await api.addManualSelection(fields);
+    } else {
+      await api.createManualAddress({
+        name: (fields.custom_name || '').trim(),
+        address: (fields.custom_address || '').trim(),
+        district: (fields.custom_district || '').trim(),
+        state_region: (fields.custom_state_region || '').trim() || 'Kerala',
+        pin_code: (fields.custom_pin_code || '').trim(),
+        phone_primary: (fields.custom_phone_primary || '').trim(),
+        phone_secondary: (fields.custom_phone_secondary || '').trim(),
+        notes: (fields.notes || '').trim(),
+      });
+    }
+    setRefreshKey((k) => k + 1);
+    await loadCoreData();
+  };
+
+  const handleSaveManualRecord = async (payload, manualId) => {
+    await api.updateManualAddress(manualId, payload);
+    setRefreshKey((k) => k + 1);
+    await loadCoreData();
+  };
+
+  const handleDeleteManualRecord = async (entry) => {
+    await api.deleteManualAddress(entry.id);
+    setRefreshKey((k) => k + 1);
     await loadCoreData();
   };
 
@@ -196,7 +260,10 @@ export default function App() {
             })}
             <button
               type="button"
-              onClick={() => setManualModalOpen(true)}
+              onClick={() => {
+                setEditingManual(null);
+                setManualModalOpen(true);
+              }}
               className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-blue-900 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:bg-blue-800 hover:text-white"
             >
               <PenLine className="h-3.5 w-3.5 text-sky-300" />
@@ -228,13 +295,28 @@ export default function App() {
             filtersMeta={dashboard?.filters}
             initialFilters={directoryInitFilters}
             selectedIds={selectedIds}
+            selectedManualIds={selectedManualIds}
+            totalSelectedCount={selections.length}
+            activeSchoolsCount={dashboard?.totals?.active_schools || 0}
+            manualAddressesCount={dashboard?.totals?.manual_addresses || 0}
             onAddToSelection={handleAddToSelection}
             onRemoveFromSelection={handleRemoveFromSelection}
+            onAddManualToSelection={handleAddManualToSelection}
+            onRemoveManualFromSelection={handleRemoveManualFromSelection}
             onClearSelection={handleClearSelection}
             onEditSchool={(school) => {
               setEditingSchool(school);
               setModalOpen(true);
             }}
+            onOpenManualModal={() => {
+              setEditingManual(null);
+              setManualModalOpen(true);
+            }}
+            onEditManualAddress={(entry) => {
+              setEditingManual(entry);
+              setManualModalOpen(true);
+            }}
+            onDeleteManualAddress={handleDeleteManualRecord}
             onGoToSelected={() => setActiveTab('selected')}
             onGoToPrint={() => setActiveTab('print')}
             refreshKey={refreshKey}
@@ -247,7 +329,10 @@ export default function App() {
             onUpdateSelection={handleUpdateSelection}
             onRemoveItem={handleDeleteSelectionItem}
             onClearAll={handleClearSelection}
-            onOpenManualModal={() => setManualModalOpen(true)}
+            onOpenManualModal={() => {
+              setEditingManual(null);
+              setManualModalOpen(true);
+            }}
             onGoToDirectory={() => setActiveTab('directory')}
             onGoToPrint={() => setActiveTab('print')}
           />
@@ -256,7 +341,10 @@ export default function App() {
         {activeTab === 'print' && (
           <PrintCentrePage
             selections={selections}
-            onOpenManualModal={() => setManualModalOpen(true)}
+            onOpenManualModal={() => {
+              setEditingManual(null);
+              setManualModalOpen(true);
+            }}
             onGoToDirectory={() => setActiveTab('directory')}
             onGoToSelected={() => setActiveTab('selected')}
             onLogBatchToPortal={handleLogBatchToPortal}
@@ -268,6 +356,10 @@ export default function App() {
           <CourierPortalPage
             selections={selections}
             onLogBatchToPortal={handleLogBatchToPortal}
+            onManualAddressSaved={async () => {
+              setRefreshKey((k) => k + 1);
+              await loadCoreData();
+            }}
           />
         )}
 
@@ -301,8 +393,13 @@ export default function App() {
 
       <ManualAddressModal
         isOpen={manualModalOpen}
-        onClose={() => setManualModalOpen(false)}
+        manualRecord={editingManual}
+        onClose={() => {
+          setManualModalOpen(false);
+          setEditingManual(null);
+        }}
         onAddManual={handleAddManualAddress}
+        onSaveManualRecord={handleSaveManualRecord}
       />
     </div>
   );

@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     CourierShipmentViewSet,
     ExcelImportView,
+    ManualAddressViewSet,
     ManualSelectionCreateView,
     SchoolViewSet,
     SelectionDetailView,
@@ -13,6 +14,7 @@ from .views import (
 
 router = DefaultRouter()
 router.register(r'schools', SchoolViewSet, basename='school')
+router.register(r'manual-addresses', ManualAddressViewSet, basename='manual-address')
 router.register(r'shipments', CourierShipmentViewSet, basename='shipment')
 
 urlpatterns = [

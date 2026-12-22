@@ -54,6 +54,32 @@ class School(models.Model):
         return len(cleaned) >= 6
 
 
+class ManualAddress(models.Model):
+    """Persistent saved address created through manual address entry."""
+
+    name = models.CharField(max_length=255, db_index=True)
+    address = models.TextField(blank=True, default='')
+    district = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    state_region = models.CharField(max_length=100, blank=True, default='Kerala')
+    pin_code = models.CharField(max_length=16, blank=True, default='', db_index=True)
+    phone_primary = models.CharField(max_length=32, blank=True, default='')
+    phone_secondary = models.CharField(max_length=32, blank=True, default='')
+    notes = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+
+    def __str__(self) -> str:
+        return f"Manual: {self.name}"
+
+    @property
+    def is_address_complete(self) -> bool:
+        """Return True if the manual entry has a meaningful delivery address."""
+        return len((self.address or '').strip()) >= 6
+
+
 class DispatchSelection(models.Model):
     """Active courier dispatch entry for a directory school or a manual typed address."""
 
@@ -62,6 +88,13 @@ class DispatchSelection(models.Model):
         null=True,
         blank=True,
         on_delete=models.CASCADE,
+        related_name='dispatch_selections',
+    )
+    manual_address = models.ForeignKey(
+        ManualAddress,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
         related_name='dispatch_selections',
     )
     is_manual = models.BooleanField(default=False)

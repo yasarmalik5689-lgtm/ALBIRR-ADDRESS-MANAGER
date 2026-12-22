@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import CourierShipment, DispatchSelection, School
+from .models import CourierShipment, DispatchSelection, ManualAddress, School
 
 
 class SchoolSerializer(serializers.ModelSerializer):
@@ -42,8 +42,38 @@ class SchoolSerializer(serializers.ModelSerializer):
         return obj.dispatch_selections.exists()
 
 
+class ManualAddressSerializer(serializers.ModelSerializer):
+    is_address_complete = serializers.BooleanField(read_only=True)
+    is_selected = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ManualAddress
+        fields = [
+            'id',
+            'name',
+            'address',
+            'district',
+            'state_region',
+            'pin_code',
+            'phone_primary',
+            'phone_secondary',
+            'notes',
+            'is_address_complete',
+            'is_selected',
+            'created_at',
+            'updated_at',
+        ]
+
+    def get_is_selected(self, obj: ManualAddress) -> bool:
+        selected_manual_ids = self.context.get('selected_manual_ids')
+        if selected_manual_ids is not None:
+            return obj.id in selected_manual_ids
+        return obj.dispatch_selections.exists()
+
+
 class DispatchSelectionSerializer(serializers.ModelSerializer):
     school = SchoolSerializer(read_only=True)
+    manual_address_id = serializers.IntegerField(read_only=True)
     effective_name = serializers.SerializerMethodField()
     effective_address = serializers.SerializerMethodField()
     effective_district = serializers.SerializerMethodField()
@@ -59,6 +89,7 @@ class DispatchSelectionSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'school',
+            'manual_address_id',
             'is_manual',
             'custom_name',
             'custom_address',
@@ -82,25 +113,53 @@ class DispatchSelectionSerializer(serializers.ModelSerializer):
         ]
 
     def get_effective_name(self, obj: DispatchSelection) -> str:
-        return obj.custom_name.strip() or (obj.school.name if obj.school else '')
+        return (
+            obj.custom_name.strip()
+            or (obj.school.name if obj.school else '')
+            or (obj.manual_address.name if obj.manual_address else '')
+        )
 
     def get_effective_address(self, obj: DispatchSelection) -> str:
-        return obj.custom_address.strip() or (obj.school.address if obj.school else '')
+        return (
+            obj.custom_address.strip()
+            or (obj.school.address if obj.school else '')
+            or (obj.manual_address.address if obj.manual_address else '')
+        )
 
     def get_effective_district(self, obj: DispatchSelection) -> str:
-        return obj.custom_district.strip() or (obj.school.district if obj.school else '')
+        return (
+            obj.custom_district.strip()
+            or (obj.school.district if obj.school else '')
+            or (obj.manual_address.district if obj.manual_address else '')
+        )
 
     def get_effective_state_region(self, obj: DispatchSelection) -> str:
-        return obj.custom_state_region.strip() or (obj.school.state_region if obj.school else '')
+        return (
+            obj.custom_state_region.strip()
+            or (obj.school.state_region if obj.school else '')
+            or (obj.manual_address.state_region if obj.manual_address else '')
+        )
 
     def get_effective_pin_code(self, obj: DispatchSelection) -> str:
-        return obj.custom_pin_code.strip() or (obj.school.pin_code if obj.school else '')
+        return (
+            obj.custom_pin_code.strip()
+            or (obj.school.pin_code if obj.school else '')
+            or (obj.manual_address.pin_code if obj.manual_address else '')
+        )
 
     def get_effective_phone_primary(self, obj: DispatchSelection) -> str:
-        return obj.custom_phone_primary.strip() or (obj.school.phone_primary if obj.school else '')
+        return (
+            obj.custom_phone_primary.strip()
+            or (obj.school.phone_primary if obj.school else '')
+            or (obj.manual_address.phone_primary if obj.manual_address else '')
+        )
 
     def get_effective_phone_secondary(self, obj: DispatchSelection) -> str:
-        return obj.custom_phone_secondary.strip() or (obj.school.phone_secondary if obj.school else '')
+        return (
+            obj.custom_phone_secondary.strip()
+            or (obj.school.phone_secondary if obj.school else '')
+            or (obj.manual_address.phone_secondary if obj.manual_address else '')
+        )
 
     def get_effective_affiliation_no(self, obj: DispatchSelection) -> str:
         if obj.is_manual or not obj.school:
